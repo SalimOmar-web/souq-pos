@@ -1,0 +1,397 @@
+import { computeTotals, lineAmount, roundHalfUp, refundShare, weightedAvg, vatFromGross } from './money';
+import type { Repo } from './repo';
+import type {
+  CashMove, Coll, DataSet, Movement, MoveType, PayMethod, Payment, Product, Purchase, Refund, RefundLine,
+  Role, Sale, ScanEvent, Settings, Shift, User,
+} from './types';
+import { defaultSettings } from './types';
+import { hashPin, riyadhDate, uid } from './util';
+import { isoUtc, phase1Qr } from './zatca';
+
+export interface CartLine { key: string; pid: string; qty: number; disc: number; price?: number; amount?: number }
+export interface Cart { id: string; lines: CartLine[]; orderDisc: number; customer?: { name?: string; vatNo?: string } }
+export const newCart = (): Cart => ({ id: uid(), lines: [], orderDisc: 0 });
+
+const ROLE_RANK: Record<Role, number> = { cashier: 1, supervisor: 2, owner: 3 };
+export const roleAtLeast = (r: Role, min: Role) => ROLE_RANK[r] >= ROLE_RANK[min];
+export const CARD_METHODS: PayMethod[] = ['mada', 'visa', 'mc', 'applepay', 'other'];
+
+export class PosError extends Error {}
+
+export class PosStore {
+  data!: DataSet;
+  user: User | null = null;
+  private v = 0;
+  private listeners = new Set<() => void>();
+  private stockCache: { v: number; map: Map<string, number> } | null = null;
+
+  constructor(public repo: Repo, public device: string, public now: () => number = Date.now) {}
+
+  async init() {
+    this.data = await this.repo.start(() => this.bump());
+    return this;
+  }
+  subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
+  getVersion = () => this.v;
+  bump() {
+    if (this.repo.snapshot) this.data = this.repo.snapshot();
+    this.v++; this.stockCache = null;
+    this.listeners.forEach((f) => f());
+  }
+
+  private async write(items: [Coll, { id: string }][]) {
+    if (this.repo.snapshot) {
+      // cloud: the adapter updates its cache synchronously, then uploads with retries (shown as pending)
+      const p = this.repo.putMany(items);
+      this.bump();
+      p.catch(() => this.bump());
+      return;
+    }
+    // on-device: commit the whole business action in one durable transaction first, then show it
+    await this.repo.putMany(items);
+    for (const [c, r] of items) {
+      const arr = this.data[c] as { id: string }[];
+      const i = arr.findIndex((x) => x.id === r.id);
+      if (i >= 0) arr[i] = r; else arr.push(r);
+    }
+    this.bump();
+  }
+
+  // ---------- lookups ----------
+  get settings(): Settings { return { ...defaultSettings(), ...(this.data.settings[0] || {}) }; }
+  product(id: string) { return this.data.products.find((p) => p.id === id); }
+  get activeProducts() { return this.data.products.filter((p) => p.active); }
+
+  stockMap(): Map<string, number> {
+    if (this.stockCache && this.stockCache.v === this.v) return this.stockCache.map;
+    const m = new Map<string, number>();
+    const add = (pid: string, q: number) => m.set(pid, (m.get(pid) || 0) + q);
+    for (const mv of this.data.movements) add(mv.pid, mv.qty);
+    for (const s of this.data.sales) for (const l of s.lines) add(l.pid, -l.qty);
+    for (const r of this.data.refunds) for (const l of r.lines) if (l.restock) add(l.pid, l.qty);
+    this.stockCache = { v: this.v, map: m };
+    return m;
+  }
+  stock(pid: string) { return this.stockMap().get(pid) || 0; }
+
+  currentShift(): Shift | undefined {
+    return this.data.shifts.filter((s) => s.device === this.device && !s.closedAt).sort((a, b) => b.openedAt - a.openedAt)[0];
+  }
+
+  resolveCode(raw: string): { product: Product; qty?: number; amount?: number } | null {
+    const code = raw.trim();
+    if (!code) return null;
+    const ps = this.activeProducts;
+    const exact = ps.find((p) => p.barcodes.includes(code)) || ps.find((p) => p.sku && p.sku === code);
+    if (exact) return { product: exact };
+    const sc = this.settings.scale;
+    if (sc.enabled && /^\d{12,13}$/.test(code) && code.startsWith(sc.prefix)) {
+      const plu = code.substr(sc.prefix.length, sc.pluLen);
+      const val = Number(code.substr(sc.prefix.length + sc.pluLen, sc.valLen));
+      const p = ps.find((x) => x.plu && Number(x.plu) === Number(plu));
+      if (p) {
+        if (sc.mode === 'weight') return { product: p, qty: val };
+        const qty = p.price > 0 ? roundHalfUp((val * 1000) / p.price) : 0;
+        return { product: p, qty, amount: val };
+      }
+    }
+    return null;
+  }
+
+  // ---------- users ----------
+  async login(userId: string, pin: string) {
+    const u = this.data.users.find((x) => x.id === userId && x.active);
+    if (!u) return false;
+    if ((await hashPin(pin, u.id)) !== u.pinHash) return false;
+    this.user = u; this.bump();
+    return true;
+  }
+  logout() { this.user = null; this.bump(); }
+  /** someone with at least `min` role confirms with their PIN */
+  async approver(pin: string, min: Role): Promise<User | null> {
+    for (const u of this.data.users) {
+      if (u.active && roleAtLeast(u.role, min) && (await hashPin(pin, u.id)) === u.pinHash) return u;
+    }
+    return null;
+  }
+  async saveUser(u: Omit<User, 'pinHash'> & { pinHash?: string }, pin?: string) {
+    const rec: User = { ...u, pinHash: pin ? await hashPin(pin, u.id) : u.pinHash || '' } as User;
+    if (!rec.pinHash) throw new PosError('الرقم السري مطلوب');
+    if (pin && this.data.users.some((x) => x.id !== u.id && x.active)) {
+      for (const x of this.data.users) if (x.id !== u.id && x.active && (await hashPin(pin, x.id)) === x.pinHash) throw new PosError('هذا الرقم السري مستخدم لموظف آخر');
+    }
+    await this.write([['users', rec]]);
+    return rec;
+  }
+  private me(): User {
+    if (!this.user) throw new PosError('سجّل الدخول أولاً');
+    return this.user;
+  }
+  require(min: Role) {
+    if (!roleAtLeast(this.me().role, min)) throw new PosError('هذه العملية تتطلب صلاحية أعلى');
+  }
+
+  // ---------- setup & settings ----------
+  async setup(s: Partial<Settings>, owner: { name: string; pin: string }) {
+    const settings: Settings = { ...defaultSettings(), ...s, id: 'main', setupDone: true };
+    const u: User = { id: uid(), name: owner.name, role: 'owner', active: true, pinHash: '' };
+    u.pinHash = await hashPin(owner.pin, u.id);
+    await this.write([['settings', settings], ['users', u]]);
+    this.user = u; this.bump();
+  }
+  async saveSettings(patch: Partial<Settings>) {
+    this.require('owner');
+    if (patch.vatRegistered !== undefined || patch.vatNo !== undefined) {
+      if (this.currentShift() && (patch.vatRegistered !== this.settings.vatRegistered)) throw new PosError('أغلق الوردية قبل تغيير حالة التسجيل في الضريبة');
+    }
+    await this.write([['settings', { ...this.settings, ...patch, id: 'main' }]]);
+  }
+
+  // ---------- products ----------
+  async saveProduct(p: Product, openingQty = 0) {
+    this.require('supervisor');
+    for (const b of p.barcodes) {
+      const dup = this.data.products.find((x) => x.id !== p.id && x.active && x.barcodes.includes(b));
+      if (dup) throw new PosError(`الباركود ${b} مستخدم للمنتج «${dup.name}»`);
+    }
+    const items: [Coll, { id: string }][] = [['products', { ...p, updatedAt: this.now() } as Product]];
+    if (openingQty) items.push(['movements', this.mv(p.id, openingQty, 'opening', p.cost, 'رصيد افتتاحي')]);
+    await this.write(items);
+  }
+  private mv(pid: string, qty: number, type: MoveType, unitCost: number, reason?: string, ref?: string): Movement {
+    const u = this.me(); const ts = this.now();
+    return { id: uid(), pid, ts, bizDate: riyadhDate(ts), qty, type, unitCost, reason, ref, userId: u.id, userName: u.name };
+  }
+  async importProducts(rows: { product: Product; opening: number }[]) {
+    this.require('supervisor');
+    const items: [Coll, { id: string }][] = [];
+    for (const r of rows) {
+      items.push(['products', { ...r.product, updatedAt: this.now() } as Product]);
+      if (r.opening) items.push(['movements', this.mv(r.product.id, r.opening, 'opening', r.product.cost, 'استيراد')]);
+    }
+    await this.write(items);
+  }
+
+  // ---------- shifts & cash ----------
+  async openShift(float: number) {
+    const u = this.me();
+    if (this.currentShift()) throw new PosError('توجد وردية مفتوحة على هذا الجهاز');
+    if (!(float >= 0)) throw new PosError('مبلغ الافتتاح غير صحيح');
+    const ts = this.now();
+    const s: Shift = { id: uid(), device: this.device, userId: u.id, userName: u.name, openedAt: ts, bizDate: riyadhDate(ts), float };
+    await this.write([['shifts', s]]);
+    return s;
+  }
+  async cashMove(kind: 'in' | 'out', amount: number, reason: string) {
+    const u = this.me(); const sh = this.currentShift();
+    if (!sh) throw new PosError('لا توجد وردية مفتوحة');
+    if (!(amount > 0)) throw new PosError('المبلغ غير صحيح');
+    if (!reason.trim()) throw new PosError('اذكر السبب');
+    const m: CashMove = { id: uid(), shiftId: sh.id, ts: this.now(), bizDate: sh.bizDate, kind, amount, reason, userId: u.id, userName: u.name };
+    await this.write([['cashMoves', m]]);
+  }
+  shiftSummary(sh: Shift) {
+    const sales = this.data.sales.filter((s) => s.shiftId === sh.id);
+    const refunds = this.data.refunds.filter((r) => r.shiftId === sh.id);
+    const moves = this.data.cashMoves.filter((m) => m.shiftId === sh.id);
+    const byMethod: Record<string, number> = {};
+    for (const s of sales) for (const p of s.payments) byMethod[p.method] = (byMethod[p.method] || 0) + p.amount;
+    const cashSales = byMethod.cash || 0;
+    const cashRefunds = refunds.filter((r) => r.method === 'cash').reduce((a, r) => a + r.total, 0);
+    const cardRefunds = refunds.filter((r) => r.method === 'card').reduce((a, r) => a + r.total, 0);
+    const paidIn = moves.filter((m) => m.kind === 'in').reduce((a, m) => a + m.amount, 0);
+    const paidOut = moves.filter((m) => m.kind === 'out').reduce((a, m) => a + m.amount, 0);
+    const expected = sh.float + cashSales - cashRefunds + paidIn - paidOut;
+    const cardTotal = CARD_METHODS.reduce((a, m) => a + (byMethod[m] || 0), 0) - cardRefunds;
+    return {
+      sales: sales.length, refunds: refunds.length, gross: sales.reduce((a, s) => a + s.total, 0) - refunds.reduce((a, r) => a + r.total, 0),
+      byMethod, cashSales, cashRefunds, cardRefunds, paidIn, paidOut, expected, cardTotal, moves,
+    };
+  }
+  async closeShift(counted: number, note: string, cardSettled?: number) {
+    const u = this.me(); const sh = this.currentShift();
+    if (!sh) throw new PosError('لا توجد وردية مفتوحة');
+    if (!(counted >= 0)) throw new PosError('أدخل المبلغ المعدود');
+    const sum = this.shiftSummary(sh);
+    const variance = counted - sum.expected;
+    if (variance !== 0 && !note.trim()) throw new PosError('يوجد فرق في الصندوق — اكتب ملاحظة توضح السبب');
+    const closed: Shift = { ...sh, closedAt: this.now(), closedBy: u.name, counted, expected: sum.expected, variance, note, cardExpected: sum.cardTotal, cardSettled };
+    await this.write([['shifts', closed]]);
+    return closed;
+  }
+
+  // ---------- selling ----------
+  priceCart(cart: Cart) {
+    const st = this.settings;
+    const lines = cart.lines.map((l) => {
+      const p = this.product(l.pid);
+      if (!p) throw new PosError('منتج غير موجود');
+      return { p, l, price: l.price ?? p.price };
+    });
+    const t = computeTotals(lines.map((x) => ({ price: x.price, qty: x.l.qty, disc: x.l.disc, vat: x.p.vat, fixed: x.l.price === undefined ? x.l.amount : undefined })), cart.orderDisc, st.vatRate, st.vatRegistered);
+    return { lines, t };
+  }
+  /** discount needing approval? returns the % of list value */
+  discountPct(cart: Cart) {
+    const { lines, t } = this.priceCart(cart);
+    const list = t.lines.reduce((a, x) => a + x.listGross, 0);
+    const priceOverride = lines.some((x) => x.l.price !== undefined && x.l.price < x.p.price);
+    const disc = list - t.total;
+    return { pct: list ? (disc * 100) / list : 0, disc, priceOverride };
+  }
+
+  async completeSale(cart: Cart, payments: Payment[], tendered: number, approvedBy?: User): Promise<Sale> {
+    const u = this.me(); const st = this.settings; const sh = this.currentShift();
+    if (!sh) throw new PosError('افتح الوردية أولاً');
+    if (!cart.lines.length) throw new PosError('السلة فارغة');
+    const { lines, t } = this.priceCart(cart);
+    if (t.total <= 0) throw new PosError('إجمالي الفاتورة يجب أن يكون أكبر من صفر');
+    const { pct, priceOverride } = this.discountPct(cart);
+    if ((pct > st.maxCashierDiscPct + 1e-9 || priceOverride) && !roleAtLeast(u.role, 'supervisor') && !approvedBy) throw new PosError('الخصم يتجاوز الحد المسموح — يلزم اعتماد مشرف');
+    const pays = payments.filter((p) => p.amount > 0);
+    const paid = pays.reduce((a, p) => a + p.amount, 0);
+    if (paid !== t.total) throw new PosError('مجموع الدفعات لا يساوي الإجمالي');
+    for (const p of pays) if (p.method !== 'cash' && !(p.approval || '').trim()) throw new PosError('أدخل رقم الموافقة من جهاز الشبكة');
+    const cash = pays.filter((p) => p.method === 'cash').reduce((a, p) => a + p.amount, 0);
+    const tend = cash ? Math.max(tendered || cash, cash) : 0;
+    const ts = this.now();
+    const no = this.nextNo(this.data.sales.filter((s) => s.device === this.device).map((s) => s.no), `${this.device}-`);
+    const taxInvoice = st.vatRegistered;
+    const sale: Sale = {
+      id: uid(), no, device: this.device, ts, bizDate: sh.bizDate, shiftId: sh.id, userId: u.id, userName: u.name,
+      lines: lines.map(({ p, l, price }, i) => ({
+        pid: p.id, name: p.name, unit: p.unit, vat: p.vat, price, qty: l.qty, disc: t.lines[i].listGross - t.lines[i].gross,
+        gross: t.lines[i].gross, vatAmt: t.lines[i].vatAmt, cost: roundHalfUp((p.cost * l.qty) / 1000),
+      })),
+      subtotal: t.subtotal, orderDisc: t.orderDisc, total: t.total, vat: t.vat, net: t.net,
+      payments: pays, tendered: tend, change: tend - cash, taxInvoice, demo: st.demo || undefined,
+      customer: cart.customer,
+    };
+    if (taxInvoice) sale.qr = phase1Qr({ seller: st.storeName, vatNo: st.vatNo, isoTime: isoUtc(ts), total: sale.total, vat: sale.vat });
+    await this.write([['sales', sale]]);
+    return sale;
+  }
+
+  private nextNo(existing: string[], prefix: string) {
+    let max = 0;
+    for (const n of existing) if (n.startsWith(prefix)) max = Math.max(max, Number(n.slice(prefix.length)) || 0);
+    return prefix + String(max + 1).padStart(6, '0');
+  }
+
+  refundedQty(sale: Sale, idx: number) {
+    let q = 0, g = 0, v = 0, c = 0;
+    for (const r of this.data.refunds) if (r.saleId === sale.id) for (const l of r.lines) if (l.idx === idx) { q += l.qty; g += l.gross; v += l.vatAmt; c += l.cost; }
+    return { q, g, v, c };
+  }
+
+  async refund(sale: Sale, req: { idx: number; qty: number; restock: boolean }[], method: 'cash' | 'card', reason: string, approvedBy?: User) {
+    const u = this.me(); const sh = this.currentShift();
+    if (!sh) throw new PosError('افتح الوردية أولاً');
+    if (!roleAtLeast(u.role, 'supervisor') && !approvedBy) throw new PosError('الاسترجاع يتطلب اعتماد مشرف');
+    if (!reason.trim()) throw new PosError('اذكر سبب الاسترجاع');
+    const lines: RefundLine[] = [];
+    for (const r of req) {
+      if (r.qty <= 0) continue;
+      const l = sale.lines[r.idx];
+      const done = this.refundedQty(sale, r.idx);
+      if (r.qty > l.qty - done.q) throw new PosError(`الكمية المسترجعة أكبر من المتبقي لـ «${l.name}»`);
+      lines.push({
+        idx: r.idx, pid: l.pid, name: l.name, unit: l.unit, qty: r.qty, restock: r.restock,
+        gross: refundShare(l.gross, l.qty, done.q, done.g, r.qty),
+        vatAmt: refundShare(l.vatAmt, l.qty, done.q, done.v, r.qty),
+        cost: refundShare(l.cost, l.qty, done.q, done.c, r.qty),
+      });
+    }
+    if (!lines.length) throw new PosError('اختر صنفاً واحداً على الأقل');
+    const total = lines.reduce((a, l) => a + l.gross, 0);
+    const vat = lines.reduce((a, l) => a + l.vatAmt, 0);
+    if (method === 'cash') {
+      const cashPaid = sale.payments.filter((p) => p.method === 'cash').reduce((a, p) => a + p.amount, 0);
+      const cashBack = this.data.refunds.filter((r) => r.saleId === sale.id && r.method === 'cash').reduce((a, r) => a + r.total, 0);
+      if (cashPaid - cashBack < total && !roleAtLeast(approvedBy?.role || u.role, 'supervisor')) throw new PosError('المبلغ أكبر من المدفوع نقداً — يلزم اعتماد مشرف');
+    }
+    const ts = this.now();
+    const no = this.nextNo(this.data.refunds.filter((r) => r.device === this.device).map((r) => r.no), `R${this.device}-`);
+    const ref: Refund = {
+      id: uid(), no, saleId: sale.id, saleNo: sale.no, device: this.device, ts, bizDate: sh.bizDate, shiftId: sh.id,
+      userId: u.id, userName: u.name, approvedBy: approvedBy?.name, lines, total, vat, net: total - vat, method, reason, demo: sale.demo,
+    };
+    await this.write([['refunds', ref]]);
+    return ref;
+  }
+
+  async recordScan(code: string, flow: ScanEvent['flow'], pid?: string, cart?: string) {
+    const u = this.user; if (!u) return;
+    const e: ScanEvent = { id: uid(), ts: this.now(), device: this.device, userId: u.id, flow, code, pid, cart };
+    this.write([['scans', e]]).catch(() => {});
+  }
+
+  // ---------- stock ----------
+  async receivePurchase(p: { supplier: string; invoiceRef?: string; lines: { pid: string; qty: number; unitCost: number }[]; vatInput: number; paidBy: Purchase['paidBy'] }) {
+    this.require('supervisor');
+    const u = this.me(); const ts = this.now();
+    const lines = p.lines.filter((l) => l.qty > 0);
+    if (!lines.length) throw new PosError('أضف صنفاً واحداً على الأقل');
+    const no = this.nextNo(this.data.purchases.map((x) => x.no), 'P-');
+    const items: [Coll, { id: string }][] = [];
+    const costs = new Map<string, number>();
+    const onHand = new Map<string, number>();
+    for (const l of lines) {
+      const pr = this.product(l.pid)!;
+      const oh = onHand.get(l.pid) ?? this.stock(l.pid);
+      costs.set(l.pid, weightedAvg(oh, costs.get(l.pid) ?? pr.cost, l.qty, l.unitCost));
+      onHand.set(l.pid, oh + l.qty);
+      items.push(['movements', this.mv(l.pid, l.qty, 'purchase', l.unitCost, p.supplier, no)]);
+    }
+    for (const [pid, cost] of costs) items.push(['products', { ...this.product(pid)!, cost, updatedAt: ts } as Product]);
+    const total = lines.reduce((a, l) => a + lineAmount(l.unitCost, l.qty), 0);
+    const pur: Purchase = {
+      id: uid(), no, supplier: p.supplier, invoiceRef: p.invoiceRef, ts, bizDate: riyadhDate(ts),
+      lines: lines.map((l) => ({ ...l, name: this.product(l.pid)!.name })), total, vatInput: p.vatInput, paidBy: p.paidBy, userId: u.id, userName: u.name,
+    };
+    items.push(['purchases', pur]);
+    await this.write(items);
+    return pur;
+  }
+  /** counted = physical quantity now; creates a variance movement */
+  async countStock(pid: string, counted: number, reason: string) {
+    this.require('supervisor');
+    const p = this.product(pid)!;
+    const diff = counted - this.stock(pid);
+    if (diff === 0) return null;
+    const m = this.mv(pid, diff, 'count', p.cost, reason || 'جرد');
+    await this.write([['movements', m]]);
+    return m;
+  }
+  async waste(pid: string, qty: number, reason: string) {
+    this.require('supervisor');
+    if (!(qty > 0)) throw new PosError('الكمية غير صحيحة');
+    if (!reason.trim()) throw new PosError('اذكر السبب');
+    const p = this.product(pid)!;
+    await this.write([['movements', this.mv(pid, -qty, 'waste', p.cost, reason)]]);
+  }
+
+  async wipeAll() {
+    await this.repo.wipe();
+    if (!this.repo.snapshot) for (const c of Object.keys(this.data)) (this.data as any)[c] = [];
+    this.user = null; this.bump();
+  }
+
+  // ---------- backup ----------
+  exportAll() { return JSON.stringify({ app: 'souq-pos', version: 1, exportedAt: this.now(), data: this.data }); }
+  async restoreAll(json: string) {
+    this.require('owner');
+    const obj = JSON.parse(json);
+    if (obj?.app !== 'souq-pos' || !obj.data) throw new PosError('ملف النسخة الاحتياطية غير صالح');
+    const items: [Coll, { id: string }][] = [];
+    for (const c of Object.keys(obj.data) as Coll[]) for (const r of obj.data[c] || []) {
+      // never overwrite an issued document that already exists
+      if ((c === 'sales' || c === 'refunds') && (this.data[c] as { id: string }[]).some((x) => x.id === r.id)) continue;
+      items.push([c, r]);
+    }
+    await this.write(items);
+    return items.length;
+  }
+}
+
+export { vatFromGross };

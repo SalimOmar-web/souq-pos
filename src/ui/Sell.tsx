@@ -1,0 +1,338 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fmt, fmtQty, lineAmount, roundHalfUp, sar, toH } from '../core/money';
+import { CARD_METHODS, newCart, roleAtLeast } from '../core/store';
+import type { Cart, CartLine } from '../core/store';
+import type { PayMethod, Payment, Product, Sale } from '../core/types';
+import { normAr, normDigits, uid } from '../core/util';
+import { METHOD_LABEL } from '../core/reports';
+import { Field, Modal, approve, attempt, confirmDlg, openDialog, toast, useAutoFocus, useDebounced, useStore } from './kit';
+import { ReceiptActions, SaleReceipt } from './Receipt';
+import { scanBarcode } from './Scanner';
+import { editProduct } from './Inventory';
+import { OpenShift } from './Shift';
+
+const HELD_KEY = 'souqpos.held';
+const loadHeld = (): Cart[] => { try { return JSON.parse(localStorage.getItem(HELD_KEY) || '[]'); } catch { return []; } };
+const saveHeld = (h: Cart[]) => { try { localStorage.setItem(HELD_KEY, JSON.stringify(h)); } catch { /* memory only */ } };
+
+export function Sell() {
+  const s = useStore();
+  const shift = s.currentShift();
+  const [cart, setCart] = useState<Cart>(newCart);
+  const [held, setHeld] = useState<Cart[]>(loadHeld);
+  const [q, setQ] = useState('');
+  const [cat, setCat] = useState<string>('★');
+  const [sheet, setSheet] = useState(false);
+  const dq = useDebounced(q, 120);
+  const search = useRef<HTMLInputElement>(null);
+  const st = s.settings;
+
+  const priced = useMemo(() => { try { return s.priceCart(cart); } catch { return null; } }, [cart, s, s.getVersion()]);
+  const products = s.activeProducts;
+  const hasFav = products.some((p) => p.fav);
+  const shown = useMemo(() => {
+    const n = normAr(dq);
+    let list = products;
+    if (n) list = list.filter((p) => normAr(p.name).includes(n) || (p.nameEn || '').toLowerCase().includes(n) || p.barcodes.some((b) => b.includes(n)) || p.sku === n || p.plu === n);
+    else if (cat === '★') list = hasFav ? list.filter((p) => p.fav) : list;
+    else if (cat !== '*') list = list.filter((p) => p.category === cat);
+    return list.slice(0, 120);
+  }, [products, dq, cat, hasFav]);
+
+  const addLine = useCallback((p: Product, qty: number, amount?: number) => {
+    setCart((c) => {
+      const i = amount !== undefined ? -1 : c.lines.findIndex((l) => l.pid === p.id && l.price === undefined && !l.disc && p.unit === 'pc');
+      if (i >= 0) { const lines = [...c.lines]; lines[i] = { ...lines[i], qty: lines[i].qty + qty }; return { ...c, lines }; }
+      return { ...c, lines: [...c.lines, { key: uid(), pid: p.id, qty, disc: 0, amount }] };
+    });
+    navigator.vibrate?.(15);
+  }, []);
+
+  const tapProduct = async (p: Product) => {
+    if (p.unit === 'kg') { const w = await askWeight(p); if (w) addLine(p, w.qty, w.amount); }
+    else addLine(p, 1000);
+  };
+
+  const handleCode = useCallback(async (raw: string) => {
+    const code = normDigits(raw).trim();
+    if (!code) return false;
+    const hit = s.resolveCode(code);
+    s.recordScan(code, 'sale', hit?.product.id, cart.id);
+    if (!hit) {
+      toast(`باركود غير معروف: ${code}`, true);
+      if (s.user && roleAtLeast(s.user.role, 'supervisor')) {
+        if (await confirmDlg(`الباركود ${code} غير مسجل. إضافة منتج جديد بهذا الباركود؟`, 'إضافة منتج')) editProduct(s, undefined, code);
+      }
+      return true;
+    }
+    if (hit.qty) addLine(hit.product, hit.qty, hit.amount);
+    else if (hit.product.unit === 'kg') { const w = await askWeight(hit.product); if (w) addLine(hit.product, w.qty, w.amount); }
+    else addLine(hit.product, 1000);
+    return true;
+  }, [s, cart.id, addLine]);
+
+  // keyboard-wedge scanners typing while focus is outside the search box
+  useEffect(() => {
+    let buf = ''; let last = 0;
+    const h = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || document.querySelector('.overlay'))) return;
+      const now = performance.now();
+      if (now - last > 60) buf = '';
+      last = now;
+      if (e.key === 'Enter') { if (buf.length >= 4) handleCode(buf); buf = ''; return; }
+      if (e.key.length === 1) buf += e.key;
+    };
+    window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
+  }, [handleCode]);
+
+  const onSearchKey = async (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    const v = q.trim(); if (!v) return;
+    if (s.resolveCode(normDigits(v)) || /^\d{6,14}$/.test(normDigits(v))) { await handleCode(v); setQ(''); return; }
+    if (shown.length === 1) { await tapProduct(shown[0]); setQ(''); }
+  };
+
+  if (!shift) return <OpenShift />;
+
+  const count = cart.lines.length;
+  const total = priced?.t.total || 0;
+  const setLines = (lines: CartLine[]) => setCart((c) => ({ ...c, lines }));
+  const hold = () => {
+    if (!count) return;
+    const h = [...held, cart]; setHeld(h); saveHeld(h); setCart(newCart()); toast('تم تعليق الفاتورة');
+  };
+  const recall = async () => {
+    const pick = await openDialog<Cart | null>((close) => (
+      <Modal title="الفواتير المعلّقة" onClose={() => close(null)}>
+        {held.length ? held.map((h) => {
+          let t = 0; try { t = s.priceCart(h).t.total; } catch { /* product removed */ }
+          return <button key={h.id} className="list-btn" onClick={() => close(h)}><span>{h.lines.length} أصناف</span><b className="num">{sar(t)}</b></button>;
+        }) : <p className="muted">لا توجد فواتير معلّقة</p>}
+      </Modal>
+    ));
+    if (!pick) return;
+    const rest = held.filter((h) => h.id !== pick.id);
+    if (count) rest.push(cart);
+    setHeld(rest); saveHeld(rest); setCart(pick);
+  };
+  const clear = async () => { if (count && await confirmDlg('إلغاء الفاتورة الحالية؟ لن يتأثر المخزون.', 'إلغاء الفاتورة', true)) setCart(newCart()); };
+
+  const pay = async () => {
+    if (!priced || !count) return;
+    const d = s.discountPct(cart);
+    let approver = undefined;
+    if ((d.pct > st.maxCashierDiscPct + 1e-9 || d.priceOverride) && !roleAtLeast(s.user!.role, 'supervisor')) {
+      const u = await approve(s, 'supervisor', `خصم ${d.pct.toFixed(1)}% يتجاوز الحد المسموح (${st.maxCashierDiscPct}%)`);
+      if (!u) return; approver = u;
+    }
+    const sale = await openDialog<Sale | null>((close) => <PayDlg total={priced.t.total} close={close} onPay={(pays, tendered) => s.completeSale(cart, pays, tendered, approver)} />);
+    if (!sale) return;
+    setCart(newCart()); setSheet(false);
+    showReceipt(sale);
+  };
+  const showReceipt = (sale: Sale) => openDialog<void>((close) => {
+    const node = <SaleReceipt sale={sale} st={st} />;
+    return (
+      <Modal title={`تمت العملية — ${sale.no}`} onClose={() => close()} footer={<>
+        <ReceiptActions node={node} name={`invoice-${sale.no}`} width={st.receiptWidth} />
+        <button className="btn primary" onClick={() => close()}>بيع جديد ↵</button></>}>
+        {sale.change > 0 && <div className="change-banner">الباقي للعميل <b className="num">{sar(sale.change)}</b></div>}
+        <div className="receipt-wrap">{node}</div>
+      </Modal>
+    );
+  });
+
+  const cats = ['★', '*', ...st.categories];
+  return (
+    <div className="sell">
+      <section className="catalog">
+        <div className="searchbar">
+          <input ref={search} className="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onSearchKey}
+            placeholder="ابحث بالاسم أو امسح الباركود" inputMode="search" autoComplete="off" aria-label="بحث أو باركود" />
+          <button className="icon-btn big" onClick={async () => { const c = await scanBarcode(); if (c) handleCode(c); }} aria-label="مسح بالكاميرا">▦</button>
+        </div>
+        <div className="chips scroll" role="tablist">
+          {cats.map((c) => <button key={c} role="tab" aria-selected={cat === c && !dq} className={'chip' + (cat === c && !dq ? ' on' : '')} onClick={() => { setCat(c); setQ(''); }}>{c === '★' ? (hasFav ? '★ المفضلة' : 'الكل') : c === '*' ? 'كل الأصناف' : c}</button>)}
+        </div>
+        <div className="grid">
+          {shown.map((p) => {
+            const stock = s.stock(p.id); const low = p.minStock !== undefined && stock <= p.minStock;
+            return (
+              <button key={p.id} className={'tile' + (p.unit === 'kg' ? ' kg' : '')} onClick={() => tapProduct(p)}>
+                <span className="t-name">{p.name}</span>
+                <span className="t-price num">{fmt(p.price)}<small>{p.unit === 'kg' ? ' /كغ' : ''}</small></span>
+                <span className={'t-stock' + (stock <= 0 ? ' out' : low ? ' low' : '')}>{fmtQty(stock, p.unit)}</span>
+              </button>
+            );
+          })}
+          {!shown.length && <div className="empty">{products.length ? 'لا توجد نتائج' : 'لا توجد منتجات بعد — أضفها من شاشة المخزون أو استوردها من Excel.'}</div>}
+        </div>
+      </section>
+
+      <button className="cart-bar" onClick={() => setSheet(true)} disabled={!count}>
+        <span>{count ? `${count} صنف` : 'السلة فارغة'}</span><b className="num">{sar(total)}</b><span>عرض السلة ‹</span>
+      </button>
+
+      <aside className={'cart' + (sheet ? ' open' : '')} aria-label="السلة">
+        <header className="cart-h">
+          <h2>الفاتورة</h2>
+          <div className="row gap">
+            <button className="btn sm ghost" onClick={recall}>المعلّقة {held.length ? `(${held.length})` : ''}</button>
+            <button className="btn sm ghost" onClick={hold} disabled={!count}>تعليق</button>
+            <button className="btn sm ghost danger-t" onClick={clear} disabled={!count}>إلغاء</button>
+            <button className="icon-btn only-phone" onClick={() => setSheet(false)} aria-label="إغلاق السلة">✕</button>
+          </div>
+        </header>
+        <ul className="lines">
+          {cart.lines.map((l, i) => {
+            const p = s.product(l.pid); if (!p) return null;
+            const res = priced?.t.lines[i];
+            return (
+              <li key={l.key}>
+                <button className="line" onClick={async () => { const nl = await editLine(p, l); if (nl === null) setLines(cart.lines.filter((x) => x.key !== l.key)); else if (nl) setLines(cart.lines.map((x) => (x.key === l.key ? nl : x))); }}>
+                  <span className="l-name">{p.name}</span>
+                  <span className="l-qty num">{fmtQty(l.qty, p.unit)} × {fmt(l.price ?? p.price)}</span>
+                  <b className="l-total num">{fmt(res?.gross ?? 0)}</b>
+                  {!!l.disc && <span className="l-disc">خصم {fmt(l.disc)}</span>}
+                </button>
+                {p.unit === 'pc' && <div className="stepper">
+                  <button onClick={() => setLines(cart.lines.map((x) => (x.key === l.key ? { ...x, qty: x.qty + 1000 } : x)))} aria-label="زيادة">+</button>
+                  <button onClick={() => setLines(l.qty <= 1000 ? cart.lines.filter((x) => x.key !== l.key) : cart.lines.map((x) => (x.key === l.key ? { ...x, qty: x.qty - 1000 } : x)))} aria-label="إنقاص">−</button>
+                </div>}
+              </li>
+            );
+          })}
+          {!count && <li className="empty">امسح باركود أو اختر صنفاً</li>}
+        </ul>
+        <div className="totals">
+          {priced && priced.t.lines.reduce((a, x) => a + x.listGross, 0) !== priced.t.total && <div className="t-row"><span>قبل الخصم</span><span className="num">{fmt(priced.t.lines.reduce((a, x) => a + x.listGross, 0))}</span></div>}
+          <div className="t-row">
+            <button className="link" disabled={!count} onClick={async () => { const d = await askAmount('خصم على الفاتورة', cart.orderDisc, priced?.t.subtotal); if (d !== null) setCart({ ...cart, orderDisc: d }); }}>
+              خصم الفاتورة</button><span className="num">{cart.orderDisc ? '-' + fmt(priced?.t.orderDisc || 0) : '—'}</span>
+          </div>
+          {st.vatRegistered && <div className="t-row"><span>الضريبة {st.vatRate / 100}% (ضمن السعر)</span><span className="num">{fmt(priced?.t.vat || 0)}</span></div>}
+          <div className="t-row grand"><span>الإجمالي</span><b className="num">{sar(total)}</b></div>
+          <button className="btn primary xl block" onClick={pay} disabled={!count}>الدفع</button>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+// ---------- dialogs ----------
+export function askWeight(p: Product): Promise<{ qty: number; amount?: number } | null> {
+  return openDialog<{ qty: number; amount?: number } | null>((close) => <WeightDlg p={p} close={close} />);
+}
+function WeightDlg({ p, close, initial }: { p: Product; close: (w: { qty: number; amount?: number } | null) => void; initial?: number }) {
+  const [mode, setMode] = useState<'g' | 'sar'>('g');
+  const [v, setV] = useState(initial ? String(initial) : '');
+  const ref = useAutoFocus<HTMLInputElement>();
+  const n = Number(normDigits(v).replace(',', '.'));
+  const grams = mode === 'g' ? Math.round(n) : (p.price > 0 ? roundHalfUp((toH(v) * 1000) / p.price) : 0);
+  const ok = grams > 0 && grams < 1_000_000;
+  const result = () => close(mode === 'sar' ? { qty: grams, amount: toH(v) } : { qty: grams });
+  const shownAmount = mode === 'sar' ? toH(v) : lineAmount(p.price, grams);
+  return (
+    <Modal title={p.name} onClose={() => close(null)} footer={<button className="btn primary xl block" disabled={!ok} onClick={result}>إضافة {ok ? fmtQty(grams, 'kg') : ''}</button>}>
+      <p className="muted center">سعر الكيلو <b className="num">{sar(p.price)}</b></p>
+      <div className="seg"><button className={mode === 'g' ? 'on' : ''} onClick={() => { setMode('g'); setV(''); }}>بالوزن (غرام)</button><button className={mode === 'sar' ? 'on' : ''} onClick={() => { setMode('sar'); setV(''); }}>بالمبلغ (ريال)</button></div>
+      <input ref={ref} className="big-input num" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && ok) result(); }} placeholder={mode === 'g' ? '250' : '20'} aria-label="الكمية" />
+      <div className="quick">{(mode === 'g' ? [100, 250, 500, 1000] : [10, 20, 50, 100]).map((x) => <button key={x} className="btn ghost" onClick={() => setV(String(x))}>{mode === 'g' ? (x === 1000 ? '1 كغ' : x + ' غ') : x + ' ر.س'}</button>)}</div>
+      {ok && <p className="center lead">{mode === 'sar' ? <>زِن تقريباً <b className="num">{fmtQty(grams, 'kg')}</b> · </> : null}المبلغ <b className="num">{sar(shownAmount)}</b></p>}
+    </Modal>
+  );
+}
+
+function editLine(p: Product, l: CartLine): Promise<CartLine | null | undefined> {
+  return openDialog<CartLine | null | undefined>((close) => <LineDlg p={p} l={l} close={close} />);
+}
+function LineDlg({ p, l, close }: { p: Product; l: CartLine; close: (v: CartLine | null | undefined) => void }) {
+  const [qty, setQty] = useState(String(p.unit === 'kg' ? l.qty : l.qty / 1000));
+  const [disc, setDisc] = useState(l.disc ? fmt(l.disc) : '');
+  const [price, setPrice] = useState(l.price !== undefined ? fmt(l.price) : '');
+  const q = Number(normDigits(qty));
+  const qm = p.unit === 'kg' ? Math.round(q) : Math.round(q * 1000);
+  const d = disc ? toH(disc) : 0; const pr = price ? toH(price) : undefined;
+  const ok = qm > 0 && d >= 0 && !isNaN(d) && (pr === undefined || pr >= 0);
+  return (
+    <Modal title={p.name} onClose={() => close(undefined)} footer={<>
+      <button className="btn danger" onClick={() => close(null)}>حذف الصنف</button>
+      <button className="btn primary" disabled={!ok} onClick={() => close({ ...l, qty: qm, disc: d, price: pr, amount: qm === l.qty ? l.amount : undefined })}>حفظ</button></>}>
+      <Field label={p.unit === 'kg' ? 'الوزن (غرام)' : 'الكمية'}><input className="num" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
+      <Field label="خصم على الصنف (ريال)"><input className="num" inputMode="decimal" value={disc} onChange={(e) => setDisc(e.target.value)} placeholder="0.00" /></Field>
+      <Field label={`سعر خاص (الأصلي ${fmt(p.price)})`} hint="تغيير السعر يحتاج اعتماد مشرف"><input className="num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder={fmt(p.price)} /></Field>
+    </Modal>
+  );
+}
+
+export function askAmount(title: string, current: number, max?: number): Promise<number | null> {
+  return openDialog<number | null>((close) => <AmountDlg title={title} current={current} max={max} close={close} />);
+}
+function AmountDlg({ title, current, max, close }: { title: string; current: number; max?: number; close: (v: number | null) => void }) {
+  const [v, setV] = useState(current ? fmt(current) : '');
+  const [pct, setPct] = useState(false);
+  const ref = useAutoFocus<HTMLInputElement>();
+  const val = pct && max ? roundHalfUp((max * Number(normDigits(v) || 0)) / 100) : (v ? toH(v) : 0);
+  const ok = !isNaN(val) && val >= 0 && (max === undefined || val <= max);
+  return (
+    <Modal title={title} onClose={() => close(null)} footer={<><button className="btn ghost" onClick={() => close(0)}>بدون خصم</button><button className="btn primary" disabled={!ok} onClick={() => close(val)}>تطبيق</button></>}>
+      {max !== undefined && <div className="seg"><button className={!pct ? 'on' : ''} onClick={() => setPct(false)}>مبلغ</button><button className={pct ? 'on' : ''} onClick={() => setPct(true)}>نسبة %</button></div>}
+      <input ref={ref} className="big-input num" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && ok) close(val); }} />
+      {pct && ok && <p className="center">= <b className="num">{sar(val)}</b></p>}
+    </Modal>
+  );
+}
+
+function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null) => void; onPay: (p: Payment[], tendered: number) => Promise<Sale> }) {
+  const [cards, setCards] = useState<Payment[]>([]);
+  const [cash, setCash] = useState('');
+  const [busy, setBusy] = useState(false);
+  const cardSum = cards.reduce((a, p) => a + p.amount, 0);
+  const remaining = Math.max(0, total - cardSum);
+  const tendered = cash ? toH(cash) : 0;
+  const cashApplied = Math.min(isNaN(tendered) ? 0 : tendered, remaining);
+  const due = remaining - cashApplied;
+  const change = (isNaN(tendered) ? 0 : tendered) - cashApplied;
+  const ref = useAutoFocus<HTMLInputElement>();
+  const quick = Array.from(new Set([remaining, ...[5, 10, 50, 100, 200, 500].map((d) => Math.ceil(remaining / (d * 100)) * d * 100)])).filter((x) => x >= remaining && x > 0).slice(0, 5);
+
+  const addCard = async (m: PayMethod) => {
+    const p = await openDialog<Payment | null>((c) => <CardDlg method={m} max={remaining} close={c} />);
+    if (p) setCards([...cards, p]);
+  };
+  const finish = async () => {
+    setBusy(true);
+    const pays: Payment[] = [...cards]; if (cashApplied) pays.push({ method: 'cash', amount: cashApplied });
+    const sale = await attempt(() => onPay(pays, tendered));
+    setBusy(false);
+    if (sale) close(sale);
+  };
+  return (
+    <Modal title="الدفع" onClose={() => close(null)} footer={<button className="btn primary xl block" disabled={due > 0 || busy} onClick={finish}>{due > 0 ? `المتبقي ${sar(due)}` : 'إتمام البيع ✓'}</button>}>
+      <div className="pay-total"><span>المطلوب</span><b className="num">{sar(total)}</b></div>
+      <Field label="نقداً — المبلغ المستلم">
+        <input ref={ref} className="big-input num" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && due === 0) finish(); }} placeholder={remaining ? fmt(remaining) : '0.00'} />
+      </Field>
+      <div className="quick">{quick.map((x) => <button key={x} className="btn ghost" onClick={() => setCash(fmt(x).replace(/,/g, ''))}>{x === remaining ? 'المبلغ كاملاً' : fmt(x)}</button>)}</div>
+      {change > 0 && <div className="change-banner">الباقي <b className="num">{sar(change)}</b></div>}
+      <p className="lbl">شبكة (جهاز الدفع) — أدخل المبلغ في الجهاز ثم سجّل رقم الموافقة</p>
+      <div className="quick">{CARD_METHODS.map((m) => <button key={m} className="btn ghost" disabled={remaining === 0} onClick={() => addCard(m)}>{METHOD_LABEL[m]}</button>)}</div>
+      {cards.map((c, i) => <div key={i} className="t-row"><span>{METHOD_LABEL[c.method]} · موافقة {c.approval}</span><span className="num">{fmt(c.amount)} <button className="link danger-t" onClick={() => setCards(cards.filter((_, j) => j !== i))}>حذف</button></span></div>)}
+    </Modal>
+  );
+}
+function CardDlg({ method, max, close }: { method: PayMethod; max: number; close: (p: Payment | null) => void }) {
+  const [amt, setAmt] = useState(fmt(max).replace(/,/g, ''));
+  const [appr, setAppr] = useState('');
+  const ref = useAutoFocus<HTMLInputElement>();
+  const a = toH(amt);
+  const ok = a > 0 && a <= max && appr.trim().length >= 4;
+  return (
+    <Modal title={`دفع ${METHOD_LABEL[method]}`} onClose={() => close(null)} footer={<button className="btn primary block" disabled={!ok} onClick={() => close({ method, amount: a, approval: appr.trim() })}>تأكيد الموافقة من الجهاز</button>}>
+      <p className="muted">أدخل المبلغ في جهاز الدفع، وبعد ظهور «مقبولة» اكتب رقم الموافقة المطبوع على إيصال الجهاز.</p>
+      <Field label="المبلغ"><input className="num" inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value)} /></Field>
+      <Field label="رقم الموافقة (Approval code)"><input ref={ref} className="num" dir="ltr" value={appr} onChange={(e) => setAppr(normDigits(e.target.value).replace(/\s/g, ''))} maxLength={12} /></Field>
+    </Modal>
+  );
+}

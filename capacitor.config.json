@@ -1,0 +1,7 @@
+{
+  "appId": "sa.souqpos.app",
+  "appName": "نقطة بيع سوق",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false },
+  "server": { "androidScheme": "https" }
+}
