@@ -7,6 +7,7 @@ import { forgetPrinter, getPref, onPrinterChange, pairPrinter, printerConnected,
 import { Field, Modal, PinPad, attempt, confirmDlg, openDialog, toast, useStore } from './kit';
 import { printNode } from './Receipt';
 import { setSoundOn, soundOn } from './feedback';
+import { getTheme, setTheme, type ThemeChoice } from './theme';
 
 export function SettingsScreen() {
   const s = useStore();
@@ -55,6 +56,7 @@ export function SettingsScreen() {
       <Users />
 
       <section className="card"><h2 className="sec">هذا الجهاز</h2>
+        <ThemePicker />
         <div className="t-row"><span>رمز الجهاز (بادئة أرقام الفواتير)</span><b className="num">{s.device}</b></div>
         <div className="t-row"><span>التخزين</span><span>{s.repo.kind === 'cloud' ? 'سحابي — يتزامن مع كل الأجهزة' : 'على هذا الجهاز (يعمل بدون إنترنت)'}</span></div>
         {s.repo.kind === 'cloud' && <div className="t-row"><span>بانتظار الرفع</span><span>{status.pending}</span></div>}
@@ -222,4 +224,16 @@ function ScannerTest() {
 function SoundToggle() {
   const [on, setOn] = useState(soundOn());
   return <label className="check"><input type="checkbox" checked={on} onChange={(e) => { setSoundOn(e.target.checked); setOn(e.target.checked); }} /> صوت تنبيه عند المسح (نغمة قصيرة للصنف المعروف، ونغمتان للباركود غير المعروف)</label>;
+}
+
+function ThemePicker() {
+  const [t, setT] = useState<ThemeChoice>(getTheme());
+  const pick = (v: ThemeChoice) => { setTheme(v); setT(v); };
+  return (
+    <div className="field" role="group" aria-label="المظهر">
+      <span className="lbl">المظهر</span>
+      <div className="seg">{([['light', 'فاتح'], ['dark', 'داكن'], ['system', 'حسب إعداد الجهاز']] as [ThemeChoice, string][]).map(([v, l]) => <button key={v} className={t === v ? 'on' : ''} aria-pressed={t === v} onClick={() => pick(v)}>{l}</button>)}</div>
+      <span className="hint">يمكن أيضاً التبديل بين الفاتح والداكن من أيقونة الشمس/القمر أعلى الشاشة.</span>
+    </div>
+  );
 }

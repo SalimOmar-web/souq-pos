@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ChartColumn, Lock, Package, ReceiptText, Settings as SettingsIcon, ShoppingCart, Wallet, type LucideIcon } from 'lucide-react';
+import { ChartColumn, Lock, Moon, Package, ReceiptText, Settings as SettingsIcon, ShoppingCart, Sun, Wallet, type LucideIcon } from 'lucide-react';
+import { isDark, setTheme, watchSystemTheme } from './theme';
 import { roleAtLeast } from '../core/store';
 import type { Role } from '../core/types';
 import { fmtClock } from '../core/util';
@@ -32,6 +33,7 @@ export function App({ warning }: { warning?: string }) {
   const s = useStore();
   const route = useHash();
   const [, tick] = useState(0);
+  useEffect(() => watchSystemTheme(() => tick((x) => x + 1)), []);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 15000); const on = () => tick((x) => x + 1); window.addEventListener('online', on); window.addEventListener('offline', on); return () => { clearInterval(t); window.removeEventListener('online', on); window.removeEventListener('offline', on); }; }, []);
   const st = s.settings;
   let body;
@@ -49,7 +51,7 @@ export function App({ warning }: { warning?: string }) {
         <header className="top">
           <div className="brand"><span className="brand-mark sm" aria-hidden>س</span><b>{st.storeName}</b></div>
           <span className={'chip-status ' + chip.c} title="حالة الحفظ">{chip.t}</span>
-          <div className="who"><span>{s.user.name}</span><button className="btn sm ghost-inv" onClick={() => s.logout()}><Lock className="ic" aria-hidden />قفل</button></div>
+          <div className="who"><span>{s.user.name}</span><button className="icon-btn" onClick={() => { setTheme(isDark() ? 'light' : 'dark'); tick((x) => x + 1); }} aria-label={isDark() ? 'الوضع الفاتح' : 'الوضع الداكن'} title={isDark() ? 'الوضع الفاتح' : 'الوضع الداكن'}>{isDark() ? <Sun className="ic" aria-hidden /> : <Moon className="ic" aria-hidden />}</button><button className="btn sm ghost-inv" onClick={() => s.logout()}><Lock className="ic" aria-hidden />قفل</button></div>
         </header>
         {(st.demo || warning) && <div className={'banner' + (warning ? ' bad' : '')}>{warning || 'وضع التجربة — الفواتير ليست حقيقية'}</div>}
         <main className="main">{

@@ -12,6 +12,9 @@ import { PosStore } from './core/store';
 import { TARGET, getDevice, setDownloads } from './platform';
 import { App } from './ui/App';
 import { restorePrinter } from './devices/usbPrinter';
+import { applyTheme } from './ui/theme';
+
+applyTheme();
 import { StoreCtx } from './ui/kit';
 
 const root = createRoot(document.getElementById('root')!);
