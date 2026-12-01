@@ -200,6 +200,8 @@ small.block { display: block }
 .r-qr { display: flex; justify-content: center; margin: 8px 0 } .r-foot, .r-policy { text-align: center; margin: 4px 0 } .r-policy { font-size: 10px }
 .r-demo { text-align: center; border: 2px solid #000; font-weight: 700; margin-bottom: 6px }
 #print-area { display: none }
+#raster-area { position: fixed; top: 0; left: -10000px; background: #fff; direction: rtl }
+#raster-area .receipt { width: 100%; max-width: none; box-shadow: none; padding: 0 3px }
 @media print {
   body > #root > *:not(#print-area) { display: none !important }
   #print-area { display: block !important }

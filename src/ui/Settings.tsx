@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import type { Role, Settings, User } from '../core/types';
 import { normDigits, uid } from '../core/util';
 import { validVatNo } from '../core/zatca';
-import { TARGET, canPrint, canSaveFiles, getDevice, saveFile, setDevice } from '../platform';
+import { TARGET, canPrint, canSaveFiles, getDevice, isNative, saveFile, setDevice } from '../platform';
+import { forgetPrinter, getPref, onPrinterChange, pairPrinter, printerConnected, printerLabel, setPref, usbPrintingSupported } from '../devices/usbPrinter';
 import { Field, Modal, PinPad, attempt, confirmDlg, openDialog, toast, useStore } from './kit';
 import { printNode } from './Receipt';
 
@@ -48,6 +49,8 @@ export function SettingsScreen() {
         <button className="btn primary" onClick={save}>حفظ</button>
       </section>
 
+      <Devices />
+
       <Users />
 
       <section className="card"><h2 className="sec">هذا الجهاز</h2>
@@ -59,7 +62,6 @@ export function SettingsScreen() {
             const code = await openDialog<string | null>((close) => <DeviceDlg close={close} />);
             if (code) { setDevice(code); toast('سيُطبّق بعد إعادة فتح التطبيق'); }
           }}>تغيير رمز الجهاز</button>
-          {canPrint() && <button className="btn ghost" onClick={() => printNode(<div className={'receipt w' + st.receiptWidth}><div className="r-head"><b className="r-store">اختبار الطابعة</b><span>{st.storeName}</span></div><p className="r-title">العربية 1234567890 ABC</p><p className="center">إذا ظهرت الحروف العربية متصلة وصحيحة فالطابعة جاهزة.</p></div>, st.receiptWidth)}>اختبار الطابعة</button>}
         </div>
       </section>
 
@@ -139,5 +141,78 @@ function Compliance() {
       </tbody></table>
       <p className="hint">هذا البرنامج لا يغني عن التسجيل لدى الهيئة أو مراجعة محاسب. قبل موعد ربط منشأتك استخدم حلاً معتمداً للمرحلة الثانية أو اطلب إضافة الربط مع بيانات بوابة فاتورة الخاصة بك.</p>
     </details>
+  );
+}
+
+const printerSnap = () => `${printerLabel()}|${getPref('auto')}`;
+
+function Devices() {
+  const s = useStore(); const st = s.settings;
+  useSyncExternalStore(onPrinterChange, printerSnap);
+  const [busy, setBusy] = useState(false);
+  const connected = printerConnected();
+  const testPrint = () => printNode(
+    <div className={'receipt w' + st.receiptWidth}>
+      <div className="r-head"><b className="r-store">اختبار الطابعة</b><span>{st.storeName}</span></div>
+      <div className="r-title">العربية 1234567890 ABC</div>
+      <div className="r-row"><span>لوز محمص 250 غ</span><span className="num" dir="ltr">21.25</span></div>
+      <div className="r-row b"><span>الإجمالي</span><span className="num" dir="ltr">21.25 SAR</span></div>
+      <p className="r-foot">إذا ظهرت الحروف العربية متصلة وصحيحة فالطابعة جاهزة.</p>
+    </div>, st.receiptWidth,
+  ).then(() => { if (printerConnected()) toast('تم إرسال صفحة الاختبار'); }, (e) => toast(e?.message || 'تعذّرت الطباعة', true));
+  return (
+    <section className="card"><h2 className="sec">الطابعة وقارئ الباركود</h2>
+      <h3>طابعة الإيصالات (USB)</h3>
+      {usbPrintingSupported() ? <>
+        <div className="t-row"><span>الحالة</span><b className={connected ? 'pos' : 'muted'}>{connected ? `متصلة: ${printerLabel()}` : 'غير متصلة'}</b></div>
+        <div className="row gap wrap">
+          {!connected && <button className="btn primary" disabled={busy} onClick={async () => { setBusy(true); const n = await attempt(() => pairPrinter()); setBusy(false); if (n) toast('تم ربط الطابعة: ' + n); }}>ربط طابعة USB</button>}
+          {connected && <button className="btn primary" onClick={testPrint}>طباعة تجريبية</button>}
+          {connected && <button className="btn ghost" onClick={() => forgetPrinter()}>إلغاء الربط</button>}
+        </div>
+        {connected && <label className="check"><input type="checkbox" checked={getPref('auto')} onChange={(e) => setPref('auto', e.target.checked)} /> طباعة الفاتورة تلقائياً بعد كل بيع</label>}
+        <p className="hint">وصّل الطابعة بالجهاز بكابل USB (عبر موزّع USB‑C للتابلت)، شغّلها، ثم اضغط «ربط طابعة USB» واختر EPSON. سيطلب أندرويد السماح لـ Chrome بالوصول للجهاز — اختر «موافق».</p>
+      </> : <>
+        <p className="muted">{isNative() ? 'الطباعة المباشرة عبر USB غير متاحة في نسخة APK. استخدم التطبيق المثبّت من Chrome للطباعة المباشرة.' : 'هذا المتصفح لا يدعم الطباعة المباشرة عبر USB. استخدم Chrome.'}</p>
+        {canPrint() && <button className="btn ghost" onClick={testPrint}>طباعة تجريبية (طباعة النظام)</button>}
+      </>}
+      <h3>قارئ الباركود</h3>
+      <ScannerTest />
+    </section>
+  );
+}
+
+function ScannerTest() {
+  const s = useStore();
+  const [v, setV] = useState('');
+  const [res, setRes] = useState<{ code: string; name?: string; fast: boolean; arabic: boolean; end: string } | null>(null);
+  const times = useRef<number[]>([]);
+  return (
+    <>
+      <Field label="امسح أي باركود هنا للاختبار" hint="القارئ يعمل كلوحة مفاتيح؛ لا يحتاج تعريفاً.">
+        <input dir="ltr" className="num" value={v} placeholder="▦" autoComplete="off"
+          onChange={(e) => setV(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key.length === 1) times.current.push(performance.now());
+            if (e.key !== 'Enter' && e.key !== 'Tab') return;
+            e.preventDefault();
+            const t = times.current; times.current = [];
+            const gaps = t.slice(1).map((x, i) => x - t[i]);
+            const avg = gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : 999;
+            const code = normDigits(v).trim();
+            const hit = s.resolveCode(code);
+            setRes({ code, name: hit?.product.name, fast: avg < 40, arabic: /[\u0600-\u06FF]/.test(v), end: e.key === 'Tab' ? 'Tab' : 'Enter' });
+            setV('');
+          }} />
+      </Field>
+      {res && <div className="card">
+        <div className="t-row"><span>الباركود المقروء</span><b className="num" dir="ltr">{res.code || '—'}</b></div>
+        <div className="t-row"><span>المنتج</span><span>{res.name || 'غير مسجل في المنتجات'}</span></div>
+        <div className="t-row"><span>نهاية الرمز</span><span>{res.end} ✓</span></div>
+        {res.arabic ? <p className="err">ظهرت حروف عربية بدل الأرقام/الحروف الإنجليزية: غيّر لغة لوحة المفاتيح الفعلية إلى English من إعدادات أندرويد.</p>
+          : res.fast ? <p className="pos">القارئ يعمل بشكل صحيح.</p>
+          : <p className="muted">تبدو كتابة يدوية؛ جرّب المسح بالقارئ.</p>}
+      </div>}
+    </>
   );
 }

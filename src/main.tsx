@@ -11,6 +11,7 @@ import { MemoryRepo, type Repo } from './core/repo';
 import { PosStore } from './core/store';
 import { TARGET, getDevice, setDownloads } from './platform';
 import { App } from './ui/App';
+import { restorePrinter } from './devices/usbPrinter';
 import { StoreCtx } from './ui/kit';
 
 const root = createRoot(document.getElementById('root')!);
@@ -41,6 +42,7 @@ async function boot() {
   try { store = await new PosStore(repo, device).init(); }
   catch { store = await new PosStore(new MemoryRepo(), device).init(); warning = 'تعذّر فتح قاعدة البيانات — البيانات لن تُحفظ.'; }
   window.addEventListener('beforeunload', (e) => { if (store.repo.status().pending) { e.preventDefault(); e.returnValue = ''; } });
+  restorePrinter();
   root.render(<StoreCtx.Provider value={store}><App warning={warning} /></StoreCtx.Provider>);
 }
 

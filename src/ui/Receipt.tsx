@@ -8,6 +8,9 @@ import { phase1Qr, isoUtc } from '../core/zatca';
 import { METHOD_LABEL } from '../core/reports';
 import { canPrint, saveFile } from '../platform';
 import { toast } from './kit';
+import { escposRaster } from '../devices/escpos';
+import { rasterizeElement } from '../devices/rasterize';
+import { printerConnected, sendToPrinter } from '../devices/usbPrinter';
 
 export function QrSvg({ text, size = 132 }: { text: string; size?: number }) {
   const q = qrcode(0, 'M'); q.addData(text, 'Byte'); q.make();
@@ -75,17 +78,39 @@ export function RefundReceipt({ r, st }: { r: Refund; st: Settings }) {
 }
 
 // ---------- printing ----------
-let setPrintNode: ((n: React.ReactNode) => void) | null = null;
+type PrintJob = { node: React.ReactNode; dots?: number };
+let setJob: ((j: PrintJob | null) => void) | null = null;
+let onRendered: (() => void) | null = null;
 export function PrintArea() {
-  const [node, setNode] = useState<React.ReactNode>(null);
-  useEffect(() => { setPrintNode = setNode; return () => { setPrintNode = null; }; }, []);
-  return <div id="print-area" aria-hidden>{node}</div>;
+  const [job, setJ] = useState<PrintJob | null>(null);
+  useEffect(() => { setJob = setJ; return () => { setJob = null; }; }, []);
+  useEffect(() => { if (job && onRendered) { const f = onRendered; onRendered = null; requestAnimationFrame(() => requestAnimationFrame(f)); } }, [job]);
+  return (
+    <>
+      <div id="print-area" aria-hidden>{job && !job.dots ? job.node : null}</div>
+      {job?.dots ? <div id="raster-area" aria-hidden style={{ width: job.dots / 2 }}>{job.node}</div> : null}
+    </>
+  );
 }
-export function printNode(node: React.ReactNode, width: 58 | 80 | 'a4' = 80) {
-  if (!setPrintNode) return;
+const renderJob = (job: PrintJob) => new Promise<void>((res) => { onRendered = res; setJob!(job); });
+
+/** Prints on the paired USB receipt printer when there is one, otherwise through the system print dialog. */
+export async function printNode(node: React.ReactNode, width: 58 | 80 | 'a4' = 80) {
+  if (!setJob) return;
+  if (printerConnected() && width !== 'a4') {
+    const dots = width === 58 ? 384 : 576; // printable dots at 203 dpi
+    await renderJob({ node, dots });
+    try {
+      const el = document.querySelector<HTMLElement>('#raster-area .receipt');
+      if (!el) throw new Error('تعذّر تجهيز الإيصال للطباعة');
+      const { bitmap } = await rasterizeElement(el, dots);
+      await sendToPrinter(escposRaster(bitmap));
+    } finally { setJob(null); }
+    return;
+  }
   document.documentElement.dataset.paper = String(width);
-  setPrintNode(node);
-  setTimeout(() => { window.print(); }, 120);
+  await renderJob({ node });
+  window.print();
 }
 
 const RECEIPT_CSS = `body{font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;margin:0;display:flex;justify-content:center;background:#eee}
@@ -105,7 +130,7 @@ export async function downloadReceipt(node: React.ReactElement, name: string) {
 export function ReceiptActions({ node, name, width }: { node: React.ReactElement; name: string; width: 58 | 80 }) {
   return (
     <>
-      {canPrint() && <button className="btn primary" onClick={() => printNode(node, width)}>🖨 طباعة</button>}
+      {canPrint() && <button className="btn primary" onClick={() => printNode(node, width).then(() => { if (printerConnected()) toast('تمت الطباعة'); }, (e) => toast(e?.message || 'تعذّرت الطباعة', true))}>🖨 طباعة</button>}
       <button className="btn ghost" onClick={() => downloadReceipt(node, name).then(() => toast('تم الحفظ'), (e) => toast(e?.message || 'تعذّر الحفظ', true))}>⬇ حفظ نسخة</button>
     </>
   );

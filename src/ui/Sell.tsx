@@ -6,7 +6,8 @@ import type { PayMethod, Payment, Product, Sale } from '../core/types';
 import { normAr, normDigits, uid } from '../core/util';
 import { METHOD_LABEL } from '../core/reports';
 import { Field, Modal, approve, attempt, confirmDlg, openDialog, toast, useAutoFocus, useDebounced, useStore } from './kit';
-import { ReceiptActions, SaleReceipt } from './Receipt';
+import { ReceiptActions, SaleReceipt, printNode } from './Receipt';
+import { getPref, printerConnected } from '../devices/usbPrinter';
 import { scanBarcode } from './Scanner';
 import { editProduct } from './Inventory';
 import { OpenShift } from './Shift';
@@ -80,15 +81,16 @@ export function Sell() {
       const now = performance.now();
       if (now - last > 60) buf = '';
       last = now;
-      if (e.key === 'Enter') { if (buf.length >= 4) handleCode(buf); buf = ''; return; }
+      if (e.key === 'Enter' || e.key === 'Tab') { if (buf.length >= 4) { e.preventDefault(); handleCode(buf); } buf = ''; return; }
       if (e.key.length === 1) buf += e.key;
     };
     window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
   }, [handleCode]);
 
   const onSearchKey = async (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' && e.key !== 'Tab') return; // scanners end a code with Enter or Tab
     const v = q.trim(); if (!v) return;
+    e.preventDefault();
     if (s.resolveCode(normDigits(v)) || /^\d{6,14}$/.test(normDigits(v))) { await handleCode(v); setQ(''); return; }
     if (shown.length === 1) { await tapProduct(shown[0]); setQ(''); }
   };
@@ -129,6 +131,7 @@ export function Sell() {
     const sale = await openDialog<Sale | null>((close) => <PayDlg total={priced.t.total} close={close} onPay={(pays, tendered) => s.completeSale(cart, pays, tendered, approver)} />);
     if (!sale) return;
     setCart(newCart()); setSheet(false);
+    if (printerConnected() && getPref('auto')) printNode(<SaleReceipt sale={sale} st={st} />, st.receiptWidth).catch((e) => toast(e?.message || 'تعذّرت الطباعة', true));
     showReceipt(sale);
   };
   const showReceipt = (sale: Sale) => openDialog<void>((close) => {
