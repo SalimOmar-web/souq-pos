@@ -6,6 +6,7 @@ import { TARGET, canPrint, canSaveFiles, getDevice, isNative, saveFile, setDevic
 import { forgetPrinter, getPref, onPrinterChange, pairPrinter, printerConnected, printerLabel, setPref, usbPrintingSupported } from '../devices/usbPrinter';
 import { Field, Modal, PinPad, attempt, confirmDlg, openDialog, toast, useStore } from './kit';
 import { printNode } from './Receipt';
+import { setSoundOn, soundOn } from './feedback';
 
 export function SettingsScreen() {
   const s = useStore();
@@ -177,6 +178,7 @@ function Devices() {
         {canPrint() && <button className="btn ghost" onClick={testPrint}>طباعة تجريبية (طباعة النظام)</button>}
       </>}
       <h3>قارئ الباركود</h3>
+      <SoundToggle />
       <ScannerTest />
     </section>
   );
@@ -190,7 +192,7 @@ function ScannerTest() {
   return (
     <>
       <Field label="امسح أي باركود هنا للاختبار" hint="القارئ يعمل كلوحة مفاتيح؛ لا يحتاج تعريفاً.">
-        <input dir="ltr" className="num" value={v} placeholder="▦" autoComplete="off"
+        <input dir="ltr" className="num" value={v} placeholder="امسح هنا" autoComplete="off"
           onChange={(e) => setV(e.target.value)}
           onKeyDown={(e) => {
             if (e.key.length === 1) times.current.push(performance.now());
@@ -215,4 +217,9 @@ function ScannerTest() {
       </div>}
     </>
   );
+}
+
+function SoundToggle() {
+  const [on, setOn] = useState(soundOn());
+  return <label className="check"><input type="checkbox" checked={on} onChange={(e) => { setSoundOn(e.target.checked); setOn(e.target.checked); }} /> صوت تنبيه عند المسح (نغمة قصيرة للصنف المعروف، ونغمتان للباركود غير المعروف)</label>;
 }

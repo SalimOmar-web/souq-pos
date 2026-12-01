@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ChartColumn, Lock, Package, ReceiptText, Settings as SettingsIcon, ShoppingCart, Wallet, type LucideIcon } from 'lucide-react';
 import { roleAtLeast } from '../core/store';
 import type { Role } from '../core/types';
 import { fmtClock } from '../core/util';
@@ -12,13 +13,13 @@ import { SettingsScreen } from './Settings';
 import { Login, Setup } from './Setup';
 import { ShiftScreen } from './Shift';
 
-const ROUTES: { id: string; label: string; icon: string; min: Role }[] = [
-  { id: 'sell', label: 'البيع', icon: '◉', min: 'cashier' },
-  { id: 'sales', label: 'الفواتير', icon: '☰', min: 'cashier' },
-  { id: 'shift', label: 'الوردية', icon: '◫', min: 'cashier' },
-  { id: 'stock', label: 'المخزون', icon: '▤', min: 'supervisor' },
-  { id: 'reports', label: 'التقارير', icon: '▥', min: 'supervisor' },
-  { id: 'settings', label: 'الإعدادات', icon: '⚙', min: 'owner' },
+const ROUTES: { id: string; label: string; icon: LucideIcon; min: Role }[] = [
+  { id: 'sell', label: 'البيع', icon: ShoppingCart, min: 'cashier' },
+  { id: 'sales', label: 'الفواتير', icon: ReceiptText, min: 'cashier' },
+  { id: 'shift', label: 'الوردية', icon: Wallet, min: 'cashier' },
+  { id: 'stock', label: 'المخزون', icon: Package, min: 'supervisor' },
+  { id: 'reports', label: 'التقارير', icon: ChartColumn, min: 'supervisor' },
+  { id: 'settings', label: 'الإعدادات', icon: SettingsIcon, min: 'owner' },
 ];
 
 function useHash() {
@@ -48,7 +49,7 @@ export function App({ warning }: { warning?: string }) {
         <header className="top">
           <div className="brand"><span className="brand-mark sm" aria-hidden>س</span><b>{st.storeName}</b></div>
           <span className={'chip-status ' + chip.c} title="حالة الحفظ">{chip.t}</span>
-          <div className="who"><span>{s.user.name}</span><button className="btn sm ghost-inv" onClick={() => s.logout()}>قفل</button></div>
+          <div className="who"><span>{s.user.name}</span><button className="btn sm ghost-inv" onClick={() => s.logout()}><Lock className="ic" aria-hidden />قفل</button></div>
         </header>
         {(st.demo || warning) && <div className={'banner' + (warning ? ' bad' : '')}>{warning || 'وضع التجربة — الفواتير ليست حقيقية'}</div>}
         <main className="main">{
@@ -56,7 +57,7 @@ export function App({ warning }: { warning?: string }) {
           cur.id === 'stock' ? <InventoryScreen /> : cur.id === 'reports' ? <ReportsScreen /> : <SettingsScreen />
         }</main>
         <nav className="nav" aria-label="التنقل">
-          {allowed.map((r) => <a key={r.id} href={'#' + r.id} className={cur.id === r.id ? 'on' : ''} aria-current={cur.id === r.id ? 'page' : undefined}><span className="ni" aria-hidden>{r.icon}</span>{r.label}</a>)}
+          {allowed.map((r) => <a key={r.id} href={'#' + r.id} className={cur.id === r.id ? 'on' : ''} aria-current={cur.id === r.id ? 'page' : undefined}><span className="ni" aria-hidden><r.icon className="ic" /></span>{r.label}</a>)}
         </nav>
       </div>
     );

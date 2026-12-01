@@ -7,6 +7,7 @@ import { csv, fmtTime, normAr, normDigits, uid } from '../core/util';
 import { saveFile } from '../platform';
 import { Empty, Field, Modal, Stat, attempt, openDialog, toast, useStore } from './kit';
 import { scanBarcode } from './Scanner';
+import { ScanBarcode, X } from 'lucide-react';
 
 const VAT_LABEL: Record<VatCat, string> = { S: 'خاضع 15%', Z: 'نسبة صفرية', E: 'معفى', O: 'خارج النطاق' };
 const MOVE_LABEL: Record<string, string> = { opening: 'رصيد افتتاحي', purchase: 'استلام', count: 'جرد', adjust: 'تسوية', waste: 'تالف', sale: 'بيع', refund: 'مرتجع' };
@@ -107,7 +108,7 @@ function ProductDlg({ s, p, barcode, close }: { s: PosStore; p?: Product; barcod
         <Field label={f.unit === 'kg' ? 'سعر الكيلو شامل الضريبة' : 'السعر شامل الضريبة'}><input className="num" inputMode="decimal" value={f.price} onChange={(e) => set('price', e.target.value)} /></Field>
         <Field label={f.unit === 'kg' ? 'تكلفة الكيلو (بدون ضريبة)' : 'التكلفة (بدون ضريبة)'} hint="تتحدث تلقائياً بالمتوسط المرجح عند الاستلام"><input className="num" inputMode="decimal" value={f.cost} onChange={(e) => set('cost', e.target.value)} /></Field>
         <Field label="الباركود (سطر لكل باركود)"><div className="row gap"><textarea dir="ltr" className="num" rows={2} value={f.barcodes} onChange={(e) => set('barcodes', e.target.value)} />
-          <button className="icon-btn big" onClick={async () => { const c = await scanBarcode(); if (c) set('barcodes', (f.barcodes ? f.barcodes + '\n' : '') + c); }} aria-label="مسح">▦</button></div></Field>
+          <button className="icon-btn big" onClick={async () => { const c = await scanBarcode(); if (c) set('barcodes', (f.barcodes ? f.barcodes + '\n' : '') + c); }} aria-label="مسح"><ScanBarcode className="ic" aria-hidden /></button></div></Field>
         <Field label="رقم الميزان PLU" hint="لباركود الميزان الذي يبدأ بـ 2"><input dir="ltr" className="num" value={f.plu} onChange={(e) => set('plu', normDigits(e.target.value))} /></Field>
         <Field label="رمز الصنف SKU"><input dir="ltr" value={f.sku} onChange={(e) => set('sku', e.target.value)} /></Field>
         <Field label="المعاملة الضريبية"><select value={f.vat} onChange={(e) => set('vat', e.target.value)}>{(Object.keys(VAT_LABEL) as VatCat[]).map((k) => <option key={k} value={k}>{VAT_LABEL[k]}</option>)}</select></Field>
@@ -187,7 +188,7 @@ function PurchaseDlg({ close }: { close: () => void }) {
             <select value={l.pid} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, pid: e.target.value } : x)))}>{prods.map((p2) => <option key={p2.id} value={p2.id}>{p2.name}</option>)}</select>
             <input className="num" inputMode="decimal" placeholder={p?.unit === 'kg' ? 'كغ' : 'عدد'} value={l.qty} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />
             <input className="num" inputMode="decimal" placeholder={p?.unit === 'kg' ? 'تكلفة الكيلو' : 'تكلفة الحبة'} value={l.cost} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, cost: e.target.value } : x)))} />
-            <button className="icon-btn" onClick={() => setLines(lines.filter((_, j) => j !== i))} aria-label="حذف">✕</button>
+            <button className="icon-btn" onClick={() => setLines(lines.filter((_, j) => j !== i))} aria-label="حذف"><X className="ic" aria-hidden /></button>
           </div>
         );
       })}

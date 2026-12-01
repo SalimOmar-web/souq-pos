@@ -20,7 +20,7 @@ export default defineConfig(({ mode }) => {
         manifest: {
           name: 'نقطة بيع سوق', short_name: 'نقطة البيع', description: 'نقطة بيع عربية للمحامص ومحلات المكسرات والبهارات',
           lang: 'ar', dir: 'rtl', display: 'standalone', orientation: 'any', start_url: './', scope: './',
-          background_color: '#f4f1ed', theme_color: '#3b2417',
+          background_color: '#F2F4F7', theme_color: '#FFFFFF',
           icons: [
             { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
             { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },

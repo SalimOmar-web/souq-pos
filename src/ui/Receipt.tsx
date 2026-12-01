@@ -8,6 +8,7 @@ import { phase1Qr, isoUtc } from '../core/zatca';
 import { METHOD_LABEL } from '../core/reports';
 import { canPrint, saveFile } from '../platform';
 import { toast } from './kit';
+import { Download, Printer } from 'lucide-react';
 import { escposRaster } from '../devices/escpos';
 import { rasterizeElement } from '../devices/rasterize';
 import { printerConnected, sendToPrinter } from '../devices/usbPrinter';
@@ -130,8 +131,8 @@ export async function downloadReceipt(node: React.ReactElement, name: string) {
 export function ReceiptActions({ node, name, width }: { node: React.ReactElement; name: string; width: 58 | 80 }) {
   return (
     <>
-      {canPrint() && <button className="btn primary" onClick={() => printNode(node, width).then(() => { if (printerConnected()) toast('تمت الطباعة'); }, (e) => toast(e?.message || 'تعذّرت الطباعة', true))}>🖨 طباعة</button>}
-      <button className="btn ghost" onClick={() => downloadReceipt(node, name).then(() => toast('تم الحفظ'), (e) => toast(e?.message || 'تعذّر الحفظ', true))}>⬇ حفظ نسخة</button>
+      {canPrint() && <button className="btn primary" onClick={() => printNode(node, width).then(() => { if (printerConnected()) toast('تمت الطباعة'); }, (e) => toast(e?.message || 'تعذّرت الطباعة', true))}><Printer className="ic" aria-hidden />طباعة</button>}
+      <button className="btn ghost" onClick={() => downloadReceipt(node, name).then(() => toast('تم الحفظ'), (e) => toast(e?.message || 'تعذّر الحفظ', true))}><Download className="ic" aria-hidden />حفظ نسخة</button>
     </>
   );
 }

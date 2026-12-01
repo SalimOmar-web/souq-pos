@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Banknote, CreditCard, History, Minus, Pause, Plus, ScanBarcode, Search, ShoppingCart, Trash2, X } from 'lucide-react';
 import { fmt, fmtQty, lineAmount, roundHalfUp, sar, toH } from '../core/money';
 import { newCart, roleAtLeast } from '../core/store';
 import type { Cart, CartLine } from '../core/store';
@@ -9,6 +10,7 @@ import { Field, Modal, approve, attempt, confirmDlg, openDialog, toast, useAutoF
 import { ReceiptActions, SaleReceipt, printNode } from './Receipt';
 import { getPref, printerConnected } from '../devices/usbPrinter';
 import { scanBarcode } from './Scanner';
+import { scanFeedback } from './feedback';
 import { editProduct } from './Inventory';
 import { OpenShift } from './Shift';
 
@@ -25,6 +27,17 @@ export function Sell() {
   const [cat, setCat] = useState<string>('★');
   const [sheet, setSheet] = useState(false);
   const dq = useDebounced(q, 120);
+  const [flash, setFlash] = useState<{ key: string; n: number }>({ key: '', n: 0 });
+  const prevLines = useRef(cart.lines);
+  useEffect(() => {
+    const prev = new Map(prevLines.current.map((l) => [l.key, l.qty]));
+    const changed = cart.lines.find((l) => !prev.has(l.key) || prev.get(l.key)! < l.qty);
+    prevLines.current = cart.lines;
+    if (changed) {
+      setFlash((f) => ({ key: changed.key, n: f.n + 1 }));
+      requestAnimationFrame(() => document.querySelector(`[data-k="${changed.key}"]`)?.scrollIntoView({ block: 'nearest' }));
+    }
+  }, [cart.lines]);
   const search = useRef<HTMLInputElement>(null);
   const st = s.settings;
 
@@ -59,6 +72,7 @@ export function Sell() {
     if (!code) return false;
     const hit = s.resolveCode(code);
     s.recordScan(code, 'sale', hit?.product.id, cart.id);
+    scanFeedback(!!hit);
     if (!hit) {
       toast(`باركود غير معروف: ${code}`, true);
       if (s.user && roleAtLeast(s.user.role, 'supervisor')) {
@@ -151,12 +165,15 @@ export function Sell() {
     <div className="sell">
       <section className="catalog">
         <div className="searchbar">
-          <input ref={search} className="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onSearchKey}
-            placeholder="ابحث بالاسم أو امسح الباركود" inputMode="search" autoComplete="off" aria-label="بحث أو باركود" />
-          <button className="icon-btn big" onClick={async () => { const c = await scanBarcode(); if (c) handleCode(c); }} aria-label="مسح بالكاميرا">▦</button>
+          <div className="search-wrap">
+            <Search className="ic" aria-hidden />
+            <input ref={search} className="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onSearchKey}
+              placeholder="ابحث بالاسم أو امسح الباركود" inputMode="search" autoComplete="off" aria-label="بحث أو باركود" />
+          </div>
+          <button className="icon-btn big" onClick={async () => { const c = await scanBarcode(); if (c) handleCode(c); }} aria-label="مسح بالكاميرا"><ScanBarcode className="ic" aria-hidden /></button>
         </div>
         <div className="chips scroll" role="tablist">
-          {cats.map((c) => <button key={c} role="tab" aria-selected={cat === c && !dq} className={'chip' + (cat === c && !dq ? ' on' : '')} onClick={() => { setCat(c); setQ(''); }}>{c === '★' ? (hasFav ? '★ المفضلة' : 'الكل') : c === '*' ? 'كل الأصناف' : c}</button>)}
+          {cats.map((c) => <button key={c} role="tab" aria-selected={cat === c && !dq} className={'chip' + (cat === c && !dq ? ' on' : '')} onClick={() => { setCat(c); setQ(''); }}>{c === '★' ? (hasFav ? 'المفضلة' : 'الكل') : c === '*' ? 'كل الأصناف' : c}</button>)}
         </div>
         <div className="grid">
           {shown.map((p) => {
@@ -164,8 +181,10 @@ export function Sell() {
             return (
               <button key={p.id} className={'tile' + (p.unit === 'kg' ? ' kg' : '')} onClick={() => tapProduct(p)}>
                 <span className="t-name">{p.name}</span>
-                <span className="t-price num">{fmt(p.price)}<small>{p.unit === 'kg' ? ' /كغ' : ''}</small></span>
-                <span className={'t-stock' + (stock <= 0 ? ' out' : low ? ' low' : '')}>{fmtQty(stock, p.unit)}</span>
+                <span className="t-price num">{fmt(p.price)}<small>{p.unit === 'kg' ? ' / كغ' : ''}</small></span>
+                <span className="t-meta">
+                  <span className={'t-stock' + (stock <= 0 ? ' out' : low ? ' low' : '')}>{stock <= 0 ? 'نفد · ' : ''}{fmtQty(stock, p.unit)}</span>
+                </span>
               </button>
             );
           })}
@@ -174,17 +193,17 @@ export function Sell() {
       </section>
 
       <button className="cart-bar" onClick={() => setSheet(true)} disabled={!count}>
-        <span>{count ? `${count} صنف` : 'السلة فارغة'}</span><b className="num">{sar(total)}</b><span>عرض السلة ‹</span>
+        <span>{count ? `${count} صنف` : 'السلة فارغة'}</span><b className="num">{sar(total)}</b><span>{count ? 'عرض السلة والدفع' : ''}</span>
       </button>
 
       <aside className={'cart' + (sheet ? ' open' : '')} aria-label="السلة">
         <header className="cart-h">
-          <h2>الفاتورة</h2>
+          <h2>الفاتورة {count > 0 && <span className="count-pill num">{count}</span>}</h2>
           <div className="row gap">
-            <button className="btn sm ghost" onClick={recall}>المعلّقة {held.length ? `(${held.length})` : ''}</button>
-            <button className="btn sm ghost" onClick={hold} disabled={!count}>تعليق</button>
-            <button className="btn sm ghost danger-t" onClick={clear} disabled={!count}>إلغاء</button>
-            <button className="icon-btn only-phone" onClick={() => setSheet(false)} aria-label="إغلاق السلة">✕</button>
+            <button className="btn sm ghost" onClick={recall}><History className="ic" aria-hidden />المعلّقة{held.length ? ` (${held.length})` : ''}</button>
+            <button className="btn sm ghost" onClick={hold} disabled={!count}><Pause className="ic" aria-hidden />تعليق</button>
+            <button className="btn sm ghost danger-t" onClick={clear} disabled={!count}><Trash2 className="ic" aria-hidden />إلغاء</button>
+            <button className="icon-btn only-phone" onClick={() => setSheet(false)} aria-label="إغلاق السلة"><X className="ic" aria-hidden /></button>
           </div>
         </header>
         <ul className="lines">
@@ -192,7 +211,7 @@ export function Sell() {
             const p = s.product(l.pid); if (!p) return null;
             const res = priced?.t.lines[i];
             return (
-              <li key={l.key}>
+              <li key={l.key} data-k={l.key} className={flash.key === l.key ? (flash.n % 2 ? 'flash-a' : 'flash-b') : undefined}>
                 <button className="line" onClick={async () => { const nl = await editLine(p, l); if (nl === null) setLines(cart.lines.filter((x) => x.key !== l.key)); else if (nl) setLines(cart.lines.map((x) => (x.key === l.key ? nl : x))); }}>
                   <span className="l-name">{p.name}</span>
                   <span className="l-qty num">{fmtQty(l.qty, p.unit)} × {fmt(l.price ?? p.price)}</span>
@@ -200,13 +219,13 @@ export function Sell() {
                   {!!l.disc && <span className="l-disc">خصم {fmt(l.disc)}</span>}
                 </button>
                 {p.unit === 'pc' && <div className="stepper">
-                  <button onClick={() => setLines(cart.lines.map((x) => (x.key === l.key ? { ...x, qty: x.qty + 1000 } : x)))} aria-label="زيادة">+</button>
-                  <button onClick={() => setLines(l.qty <= 1000 ? cart.lines.filter((x) => x.key !== l.key) : cart.lines.map((x) => (x.key === l.key ? { ...x, qty: x.qty - 1000 } : x)))} aria-label="إنقاص">−</button>
+                  <button onClick={() => setLines(cart.lines.map((x) => (x.key === l.key ? { ...x, qty: x.qty + 1000 } : x)))} aria-label="زيادة"><Plus className="ic" aria-hidden /></button>
+                  <button onClick={() => setLines(l.qty <= 1000 ? cart.lines.filter((x) => x.key !== l.key) : cart.lines.map((x) => (x.key === l.key ? { ...x, qty: x.qty - 1000 } : x)))} aria-label="إنقاص"><Minus className="ic" aria-hidden /></button>
                 </div>}
               </li>
             );
           })}
-          {!count && <li className="empty">امسح باركود أو اختر صنفاً</li>}
+          {!count && <li className="cart-empty"><ShoppingCart aria-hidden /><b>السلة فارغة</b><span>امسح باركوداً أو اختر صنفاً من القائمة</span></li>}
         </ul>
         <div className="totals">
           {priced && priced.t.lines.reduce((a, x) => a + x.listGross, 0) !== priced.t.total && <div className="t-row"><span>قبل الخصم</span><span className="num">{fmt(priced.t.lines.reduce((a, x) => a + x.listGross, 0))}</span></div>}
@@ -216,7 +235,7 @@ export function Sell() {
           </div>
           {st.vatRegistered && <div className="t-row"><span>الضريبة {st.vatRate / 100}% (ضمن السعر)</span><span className="num">{fmt(priced?.t.vat || 0)}</span></div>}
           <div className="t-row grand"><span>الإجمالي</span><b className="num">{sar(total)}</b></div>
-          <button className="btn primary xl block" onClick={pay} disabled={!count}>الدفع</button>
+          <button className="btn pay xl block" onClick={pay} disabled={!count}>الدفع{count ? <span className="num">· {sar(total)}</span> : null}</button>
         </div>
       </aside>
     </div>
@@ -314,9 +333,9 @@ function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null
     if (sale) close(sale);
   };
   return (
-    <Modal title="الدفع" onClose={() => close(null)} footer={<button className="btn primary xl block" disabled={due > 0 || busy} onClick={finish}>{due > 0 ? `المتبقي ${sar(due)}` : 'إتمام البيع ✓'}</button>}>
+    <Modal title="الدفع" onClose={() => close(null)} footer={<button className="btn pay xl block" disabled={due > 0 || busy} onClick={finish}>{due > 0 ? `المتبقي ${sar(due)}` : 'إتمام البيع ✓'}</button>}>
       <section className="pay-sec">
-        <h3>المبلغ المطلوب</h3>
+        <h3><Banknote className="ic" aria-hidden />المبلغ المطلوب</h3>
         <div className="pay-total"><span>الإجمالي</span><b className="num">{sar(total)}</b></div>
         <button className="btn ghost block" disabled={remaining === 0} onClick={() => setCash(fmt(remaining).replace(/,/g, ''))}>المبلغ كاملاً</button>
         <Field label="المبلغ المستلم">
@@ -325,7 +344,7 @@ function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null
         {change > 0 && <div className="change-banner">الباقي <b className="num">{sar(change)}</b></div>}
       </section>
       <section className="pay-sec">
-        <h3>نوع الدفع بالبطاقة</h3>
+        <h3><CreditCard className="ic" aria-hidden />نوع الدفع بالبطاقة</h3>
         <p className="hint">أدخل المبلغ في جهاز الدفع، ثم سجّل رقم الموافقة.</p>
         <div className="quick">{PAY_CARD_METHODS.map((m) => <button key={m} className="btn ghost" disabled={remaining === 0} onClick={() => addCard(m)}>{METHOD_LABEL[m]}</button>)}</div>
         {cards.map((c, i) => <div key={i} className="t-row"><span>{METHOD_LABEL[c.method]} · موافقة {c.approval}</span><span className="num">{fmt(c.amount)} <button className="link danger-t" onClick={() => setCards(cards.filter((_, j) => j !== i))}>حذف</button></span></div>)}

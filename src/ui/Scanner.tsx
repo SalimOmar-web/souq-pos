@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { hasBarcodeDetector, hasLiveCamera } from '../platform';
 import { Modal, openDialog } from './kit';
+import { Camera } from 'lucide-react';
 
 // product barcodes only — QR is excluded so payment and ID codes are never captured
 const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'codabar'];
@@ -50,7 +51,7 @@ function ScanDlg({ close }: { close: (v: string | null) => void }) {
     <Modal title="مسح الباركود" onClose={() => close(null)}>
       {live ? <div className="cam"><video ref={video} playsInline muted /><span className="cam-line" /></div> : (
         <label className="btn primary block photo-scan">
-          📷 التقط صورة للباركود
+          <Camera className="ic" aria-hidden /> التقط صورة للباركود
           <input type="file" accept="image/*" capture="environment" hidden onChange={(e) => fromPhoto(e.target.files?.[0])} />
         </label>
       )}

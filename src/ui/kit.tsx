@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { CircleAlert, CircleCheck, X } from 'lucide-react';
 import type { PosStore } from '../core/store';
 import type { Role, User } from '../core/types';
 
@@ -29,7 +30,7 @@ export function UiHost() {
       {dlgs.map((d) => (
         <React.Fragment key={d.id}>{d.node((v) => { dlgs = dlgs.filter((x) => x !== d); emit(); d.resolve(v); })}</React.Fragment>
       ))}
-      <div className="toasts" aria-live="polite">{toasts.map((t) => <div key={t.id} className={'toast' + (t.bad ? ' bad' : '')}>{t.text}</div>)}</div>
+      <div className="toasts" aria-live="polite">{toasts.map((t) => <div key={t.id} className={'toast' + (t.bad ? ' bad' : '')} role={t.bad ? 'alert' : 'status'}>{t.bad ? <CircleAlert className="ic" aria-hidden /> : <CircleCheck className="ic" aria-hidden />}{t.text}</div>)}</div>
     </>
   );
 }
@@ -46,7 +47,7 @@ export function Modal({ title, onClose, children, wide, footer }: { title: strin
   return (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className={'modal' + (wide ? ' wide' : '')} role="dialog" aria-label={title}>
-        <header className="modal-h"><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="إغلاق">✕</button></header>
+        <header className="modal-h"><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="إغلاق"><X className="ic" aria-hidden /></button></header>
         <div className="modal-b">{children}</div>
         {footer && <footer className="modal-f">{footer}</footer>}
       </div>
