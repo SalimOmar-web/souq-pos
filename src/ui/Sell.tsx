@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fmt, fmtQty, lineAmount, roundHalfUp, sar, toH } from '../core/money';
-import { CARD_METHODS, newCart, roleAtLeast } from '../core/store';
+import { newCart, roleAtLeast } from '../core/store';
 import type { Cart, CartLine } from '../core/store';
 import type { PayMethod, Payment, Product, Sale } from '../core/types';
 import { normAr, normDigits, uid } from '../core/util';
@@ -284,6 +284,9 @@ function AmountDlg({ title, current, max, close }: { title: string; current: num
   );
 }
 
+/** card types offered at the till */
+const PAY_CARD_METHODS: PayMethod[] = ['mada', 'visa'];
+
 function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null) => void; onPay: (p: Payment[], tendered: number) => Promise<Sale> }) {
   const [cards, setCards] = useState<Payment[]>([]);
   const [cash, setCash] = useState('');
@@ -295,7 +298,6 @@ function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null
   const due = remaining - cashApplied;
   const change = (isNaN(tendered) ? 0 : tendered) - cashApplied;
   const ref = useAutoFocus<HTMLInputElement>();
-  const quick = Array.from(new Set([remaining, ...[5, 10, 50, 100, 200, 500].map((d) => Math.ceil(remaining / (d * 100)) * d * 100)])).filter((x) => x >= remaining && x > 0).slice(0, 5);
 
   const addCard = async (m: PayMethod) => {
     const p = await openDialog<Payment | null>((c) => <CardDlg method={m} max={remaining} close={c} />);
@@ -310,15 +312,21 @@ function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null
   };
   return (
     <Modal title="الدفع" onClose={() => close(null)} footer={<button className="btn primary xl block" disabled={due > 0 || busy} onClick={finish}>{due > 0 ? `المتبقي ${sar(due)}` : 'إتمام البيع ✓'}</button>}>
-      <div className="pay-total"><span>المطلوب</span><b className="num">{sar(total)}</b></div>
-      <Field label="نقداً — المبلغ المستلم">
-        <input ref={ref} className="big-input num" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && due === 0) finish(); }} placeholder={remaining ? fmt(remaining) : '0.00'} />
-      </Field>
-      <div className="quick">{quick.map((x) => <button key={x} className="btn ghost" onClick={() => setCash(fmt(x).replace(/,/g, ''))}>{x === remaining ? 'المبلغ كاملاً' : fmt(x)}</button>)}</div>
-      {change > 0 && <div className="change-banner">الباقي <b className="num">{sar(change)}</b></div>}
-      <p className="lbl">شبكة (جهاز الدفع) — أدخل المبلغ في الجهاز ثم سجّل رقم الموافقة</p>
-      <div className="quick">{CARD_METHODS.map((m) => <button key={m} className="btn ghost" disabled={remaining === 0} onClick={() => addCard(m)}>{METHOD_LABEL[m]}</button>)}</div>
-      {cards.map((c, i) => <div key={i} className="t-row"><span>{METHOD_LABEL[c.method]} · موافقة {c.approval}</span><span className="num">{fmt(c.amount)} <button className="link danger-t" onClick={() => setCards(cards.filter((_, j) => j !== i))}>حذف</button></span></div>)}
+      <section className="pay-sec">
+        <h3>المبلغ المطلوب</h3>
+        <div className="pay-total"><span>الإجمالي</span><b className="num">{sar(total)}</b></div>
+        <button className="btn ghost block" disabled={remaining === 0} onClick={() => setCash(fmt(remaining).replace(/,/g, ''))}>المبلغ كاملاً</button>
+        <Field label="المبلغ المستلم">
+          <input ref={ref} className="big-input num" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && due === 0) finish(); }} placeholder={remaining ? fmt(remaining) : '0.00'} />
+        </Field>
+        {change > 0 && <div className="change-banner">الباقي <b className="num">{sar(change)}</b></div>}
+      </section>
+      <section className="pay-sec">
+        <h3>نوع الدفع بالبطاقة</h3>
+        <p className="hint">أدخل المبلغ في جهاز الدفع، ثم سجّل رقم الموافقة.</p>
+        <div className="quick">{PAY_CARD_METHODS.map((m) => <button key={m} className="btn ghost" disabled={remaining === 0} onClick={() => addCard(m)}>{METHOD_LABEL[m]}</button>)}</div>
+        {cards.map((c, i) => <div key={i} className="t-row"><span>{METHOD_LABEL[c.method]} · موافقة {c.approval}</span><span className="num">{fmt(c.amount)} <button className="link danger-t" onClick={() => setCards(cards.filter((_, j) => j !== i))}>حذف</button></span></div>)}
+      </section>
     </Modal>
   );
 }
