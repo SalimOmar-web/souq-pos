@@ -265,13 +265,21 @@ small.block { display: block }
 .r-demo { text-align: center; border: 2px solid #000; font-weight: 700; margin-bottom: 6px }
 #print-area { display: none }
 #raster-area { position: fixed; top: 0; left: -10000px; background: #fff; direction: rtl }
-#raster-area .receipt { width: 100%; max-width: none; box-shadow: none; padding: 0 3px }
+/* Paper-fitted receipt: every size is a share of the paper width, so the receipt fills the 72 mm print
+   area of an 80 mm roll (576 dots) and scales correctly on any page size the print dialog picks. */
+#print-area, #raster-area { container-type: inline-size }
+#print-area .receipt, #raster-area .receipt { width: 100%; max-width: none; box-shadow: none; padding: 0 1cqw; font-size: 4.34cqw; line-height: 1.45 }
+#print-area .receipt.w58, #raster-area .receipt.w58 { font-size: 5.7cqw }
+:is(#print-area, #raster-area) .r-store { font-size: 1.28em }
+:is(#print-area, #raster-area) .r-row.b { font-size: 1.12em }
+:is(#print-area, #raster-area) .r-lines th { font-size: .88em }
+:is(#print-area, #raster-area) .r-policy { font-size: .8em }
+:is(#print-area, #raster-area) .r-qr svg { width: 46cqw; height: 46cqw }
 @media print {
+  @page { margin: 0 }
+  html, body { background: #fff !important }
   body > #root > *:not(#print-area) { display: none !important }
-  #print-area { display: block !important }
-  #print-area .receipt { box-shadow: none; width: 100%; padding: 0 }
-  @page { margin: 3mm }
-  html[data-paper="80"] #print-area { width: 72mm } html[data-paper="58"] #print-area { width: 48mm }
+  #print-area { display: block !important; width: 100%; padding: 2mm 3mm }
 }
 @media (max-width: 600px) {
   table { font-size: 13px } .stack thead { display: none } .stack tr { display: grid; padding-block: 8px; border-bottom: 1px solid var(--line) }

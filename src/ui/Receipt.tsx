@@ -49,9 +49,9 @@ export function SaleReceipt({ sale, st, copy }: { sale: Sale; st: Settings; copy
       <Row k="الإجمالي شامل الضريبة" v={fmt(sale.total) + ' SAR'} b />
       {sale.payments.map((p, i) => <Row key={i} k={METHOD_LABEL[p.method] + (p.approval ? ` (${p.approval})` : '')} v={fmt(p.amount)} />)}
       {cash > 0 && <><Row k="المدفوع نقداً" v={fmt(sale.tendered)} /><Row k="الباقي" v={fmt(sale.change)} /></>}
-      {sale.qr && <div className="r-qr"><QrSvg text={sale.qr} /></div>}
       {st.footer && <p className="r-foot">{st.footer}</p>}
       {st.returnPolicy && <p className="r-policy">{st.returnPolicy}</p>}
+      {sale.qr && <div className="r-qr"><QrSvg text={sale.qr} /></div>}
     </div>
   );
 }
@@ -93,6 +93,11 @@ export function PrintArea() {
     </>
   );
 }
+function pageSize() {
+  let el = document.getElementById('page-size') as HTMLStyleElement | null;
+  if (!el) { el = document.createElement('style'); el.id = 'page-size'; el.media = 'print'; document.head.appendChild(el); }
+  return el;
+}
 const renderJob = (job: PrintJob) => new Promise<void>((res) => { onRendered = res; setJob!(job); });
 
 /** Prints on the paired USB receipt printer when there is one, otherwise through the system print dialog. */
@@ -110,6 +115,16 @@ export async function printNode(node: React.ReactNode, width: 58 | 80 | 'a4' = 8
     return;
   }
   document.documentElement.dataset.paper = String(width);
+  pageSize().textContent = '';
+  if (width !== 'a4' && !/Android/i.test(navigator.userAgent)) {
+    // Android's print dialog picks the paper itself; there the receipt simply fills the chosen paper width.
+    // measure the receipt at the roll width (96 px per inch) and ask for a page that long; printers that
+    // honour CSS page sizes print it edge to edge, others (Android's dialog) still get a full-width receipt
+    const mm = width === 58 ? 58 : 80;
+    await renderJob({ node, dots: Math.round((mm / 25.4) * 96 * 2) });
+    const h = document.querySelector<HTMLElement>('#raster-area .receipt')?.getBoundingClientRect().height || 600;
+    pageSize().textContent = `@page { size: ${mm}mm ${Math.ceil((h * 25.4) / 96) + 10}mm; margin: 0 }`;
+  }
   await renderJob({ node });
   window.print();
 }

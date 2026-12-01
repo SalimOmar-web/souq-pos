@@ -34,9 +34,9 @@ export function UiHost() {
     </>
   );
 }
-/** run an action, show its error as a toast */
+/** run an action, show its error as a toast. Resolves undefined only on failure (actions with no result resolve true). */
 export async function attempt<T>(fn: () => Promise<T> | T, ok?: string): Promise<T | undefined> {
-  try { const r = await fn(); if (ok) toast(ok); return r; } catch (e: any) { toast(e?.message || String(e), true); return undefined; }
+  try { const r = await fn(); if (ok) toast(ok); return r === undefined ? (true as unknown as T) : r; } catch (e: any) { toast(e?.message || String(e), true); return undefined; }
 }
 
 export function Modal({ title, onClose, children, wide, footer }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean; footer?: React.ReactNode }) {
