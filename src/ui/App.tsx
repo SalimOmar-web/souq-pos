@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ChartColumn, Lock, Moon, Package, ReceiptText, Settings as SettingsIcon, ShoppingCart, Sun, Wallet, type LucideIcon } from 'lucide-react';
+import { ChartColumn, Clock, Lock, Moon, Package, ReceiptText, Settings as SettingsIcon, ShoppingCart, Sun, Wallet, type LucideIcon } from 'lucide-react';
 import { isDark, setTheme, watchSystemTheme } from './theme';
 import { roleAtLeast } from '../core/store';
 import type { Role } from '../core/types';
 import { fmtClock } from '../core/util';
 import { InventoryScreen } from './Inventory';
+import { AttendanceScreen, openAttendance } from './Attendance';
 import { UiHost, useStore } from './kit';
 import { PrintArea } from './Receipt';
 import { ReportsScreen } from './Reports';
@@ -18,6 +19,7 @@ const ROUTES: { id: string; label: string; icon: LucideIcon; min: Role }[] = [
   { id: 'sell', label: 'البيع', icon: ShoppingCart, min: 'cashier' },
   { id: 'sales', label: 'الفواتير', icon: ReceiptText, min: 'cashier' },
   { id: 'shift', label: 'الوردية', icon: Wallet, min: 'cashier' },
+  { id: 'attendance', label: 'الحضور', icon: Clock, min: 'supervisor' },
   { id: 'stock', label: 'المخزون', icon: Package, min: 'supervisor' },
   { id: 'reports', label: 'التقارير', icon: ChartColumn, min: 'supervisor' },
   { id: 'settings', label: 'الإعدادات', icon: SettingsIcon, min: 'owner' },
@@ -51,12 +53,12 @@ export function App({ warning }: { warning?: string }) {
         <header className="top">
           <div className="brand"><span className="brand-mark sm" aria-hidden>س</span><b>{st.storeName}</b></div>
           <span className={'chip-status ' + chip.c} title="حالة الحفظ">{chip.t}</span>
-          <div className="who"><span>{s.user.name}</span><button className="icon-btn" onClick={() => { setTheme(isDark() ? 'light' : 'dark'); tick((x) => x + 1); }} aria-label={isDark() ? 'الوضع الفاتح' : 'الوضع الداكن'} title={isDark() ? 'الوضع الفاتح' : 'الوضع الداكن'}>{isDark() ? <Sun className="ic" aria-hidden /> : <Moon className="ic" aria-hidden />}</button><button className="btn sm ghost-inv" onClick={() => s.logout()}><Lock className="ic" aria-hidden />قفل</button></div>
+          <div className="who">{st.attendance.enabled && <button className="btn sm ghost-inv" onClick={() => openAttendance(s)} title="تسجيل حضور / انصراف"><Clock className="ic" aria-hidden /><span className="only-wide">الحضور</span></button>}<span>{s.user.name}</span><button className="icon-btn" onClick={() => { setTheme(isDark() ? 'light' : 'dark'); tick((x) => x + 1); }} aria-label={isDark() ? 'الوضع الفاتح' : 'الوضع الداكن'} title={isDark() ? 'الوضع الفاتح' : 'الوضع الداكن'}>{isDark() ? <Sun className="ic" aria-hidden /> : <Moon className="ic" aria-hidden />}</button><button className="btn sm ghost-inv" onClick={() => s.logout()}><Lock className="ic" aria-hidden />قفل</button></div>
         </header>
         {(st.demo || warning) && <div className={'banner' + (warning ? ' bad' : '')}>{warning || 'وضع التجربة — الفواتير ليست حقيقية'}</div>}
         <main className="main">{
           cur.id === 'sell' ? <Sell /> : cur.id === 'sales' ? <SalesScreen /> : cur.id === 'shift' ? <ShiftScreen /> :
-          cur.id === 'stock' ? <InventoryScreen /> : cur.id === 'reports' ? <ReportsScreen /> : <SettingsScreen />
+          cur.id === 'stock' ? <InventoryScreen /> : cur.id === 'attendance' ? <AttendanceScreen /> : cur.id === 'reports' ? <ReportsScreen /> : <SettingsScreen />
         }</main>
         <nav className="nav" aria-label="التنقل">
           {allowed.map((r) => <a key={r.id} href={'#' + r.id} className={cur.id === r.id ? 'on' : ''} aria-current={cur.id === r.id ? 'page' : undefined}><span className="ni" aria-hidden><r.icon className="ic" /></span>{r.label}</a>)}

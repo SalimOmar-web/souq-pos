@@ -11,6 +11,7 @@ import { ReceiptActions, SaleReceipt, printNode } from './Receipt';
 import { getPref, printerConnected } from '../devices/usbPrinter';
 import { scanBarcode } from './Scanner';
 import { scanFeedback } from './feedback';
+import { openAttendance } from './Attendance';
 import { editProduct } from './Inventory';
 import { OpenShift } from './Shift';
 
@@ -70,6 +71,8 @@ export function Sell() {
   const handleCode = useCallback(async (raw: string) => {
     const code = normDigits(raw).trim();
     if (!code) return false;
+    const staff = s.userByBadge(code);
+    if (staff) { openAttendance(s, staff, 'badge'); return true; } // an employee badge, not a product
     const hit = s.resolveCode(code);
     s.recordScan(code, 'sale', hit?.product.id, cart.id);
     scanFeedback(!!hit);

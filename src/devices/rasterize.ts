@@ -41,6 +41,19 @@ export async function rasterizeElement(el: HTMLElement, dots: number): Promise<{
     for (const m of d.matchAll(/M(\d+) (\d+)h1v1h-1z/g)) ctx.fillRect(X(r.left + Number(m[1]) * cell), Y(r.top + Number(m[2]) * cell), cell + 0.02, cell + 0.02);
   }
 
+  // 1D barcodes: every module drawn at the same whole number of printer dots, so bar widths stay exact
+  for (const svg of Array.from(el.querySelectorAll<SVGSVGElement>('svg.bc'))) {
+    const bars = svg.dataset.bars || ''; if (!bars) continue;
+    const r = svg.getBoundingClientRect();
+    const x0 = (r.left - root.left) * scale, w = r.width * scale;
+    const mod = Math.max(1, Math.floor(w / bars.length));
+    const start = Math.round(x0 + (w - mod * bars.length) / 2);
+    const y = Math.round((r.top - root.top) * scale), h = Math.round(r.height * scale);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (let i = 0; i < bars.length; i++) if (bars[i] === '1') ctx.fillRect(start + i * mod, y, mod, h);
+    ctx.restore();
+  }
+
   // text, word by word
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   const range = document.createRange();

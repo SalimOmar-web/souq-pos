@@ -1,7 +1,7 @@
 import type { VatCat } from './money';
 
 export type Unit = 'pc' | 'kg';
-export type Role = 'cashier' | 'supervisor' | 'owner';
+export type Role = 'staff' | 'cashier' | 'supervisor' | 'owner'; // staff = attendance only, no till access
 export type PayMethod = 'cash' | 'mada' | 'visa' | 'mc' | 'applepay' | 'other';
 
 export interface Product {
@@ -47,7 +47,23 @@ export interface Purchase {
   paidBy: 'cash' | 'bank' | 'credit'; userId: string; userName: string;
 }
 export interface ScanEvent { id: string; ts: number; device: string; userId: string; flow: 'sale' | 'count' | 'lookup'; code: string; pid?: string; cart?: string }
-export interface User { id: string; name: string; role: Role; pinHash: string; active: boolean }
+export interface User {
+  id: string; name: string; role: Role; pinHash: string; active: boolean;
+  badge?: string; // code printed on the attendance badge (barcode + QR)
+  shiftStart?: string; shiftEnd?: string; // 'HH:MM' Riyadh time; empty = shop default
+}
+/** Attendance record. Never edited: corrections are new records ('void' cancels a punch, manual punches carry a reason). */
+export interface Punch {
+  id: string; kind: 'in' | 'out' | 'void'; userId: string; userName: string; ts: number; bizDate: string; device: string;
+  method: 'badge' | 'pin' | 'camera' | 'manual';
+  photoId?: string; noPhoto?: boolean;
+  target?: string; by?: string; reason?: string; createdAt: number;
+}
+export interface PunchPhoto { id: string; punchId: string; userId: string; ts: number; data: string }
+export interface AttendanceSettings {
+  enabled: boolean; shiftStart: string; shiftEnd: string; graceMin: number;
+  photo: boolean; photoDays: number; ramadan: boolean; notice: string;
+}
 export interface Settings {
   id: 'main'; setupDone: boolean; demo: boolean;
   storeName: string; storeNameEn: string; vatNo: string; crNo: string; address: string; phone: string;
@@ -56,16 +72,18 @@ export interface Settings {
   maxCashierDiscPct: number;
   scale: { enabled: boolean; prefix: string; pluLen: number; valLen: number; mode: 'weight' | 'price' };
   categories: string[];
+  attendance: AttendanceSettings;
 }
 
 export interface DataSet {
   settings: Settings[]; users: User[]; products: Product[]; sales: Sale[]; refunds: Refund[];
   shifts: Shift[]; cashMoves: CashMove[]; movements: Movement[]; purchases: Purchase[]; scans: ScanEvent[];
+  attendance: Punch[]; photos: PunchPhoto[];
 }
 export type Coll = keyof DataSet;
-export const COLLS: Coll[] = ['settings', 'users', 'products', 'sales', 'refunds', 'shifts', 'cashMoves', 'movements', 'purchases', 'scans'];
+export const COLLS: Coll[] = ['settings', 'users', 'products', 'sales', 'refunds', 'shifts', 'cashMoves', 'movements', 'purchases', 'scans', 'attendance', 'photos'];
 /** append-only, high-volume collections: stored in per-device, per-day buckets in the cloud edition */
-export const BUCKETED: Coll[] = ['sales', 'refunds', 'cashMoves', 'movements', 'scans'];
+export const BUCKETED: Coll[] = ['sales', 'refunds', 'cashMoves', 'movements', 'scans', 'attendance'];
 
 export const defaultSettings = (): Settings => ({
   id: 'main', setupDone: false, demo: false, storeName: '', storeNameEn: '', vatNo: '', crNo: '', address: '', phone: '',
@@ -73,4 +91,9 @@ export const defaultSettings = (): Settings => ({
   receiptWidth: 80, maxCashierDiscPct: 5,
   scale: { enabled: true, prefix: '2', pluLen: 5, valLen: 5, mode: 'weight' },
   categories: ['مكسرات', 'بهارات', 'قهوة', 'حلويات', 'أخرى'],
+  attendance: defaultAttendance(),
+});
+export const defaultAttendance = (): AttendanceSettings => ({
+  enabled: true, shiftStart: '13:00', shiftEnd: '00:00', graceMin: 10, photo: true, photoDays: 60, ramadan: false,
+  notice: 'تُلتقط صورة عند تسجيل الحضور والانصراف للتحقق من الهوية فقط، ولا يُستخدم التعرف على الوجه، وتُحذف الصور تلقائياً بعد 60 يوماً.',
 });

@@ -1,18 +1,19 @@
 import { computeTotals, lineAmount, roundHalfUp, refundShare, weightedAvg, vatFromGross } from './money';
 import type { Repo } from './repo';
 import type {
-  CashMove, Coll, DataSet, Movement, MoveType, PayMethod, Payment, Product, Purchase, Refund, RefundLine,
+  CashMove, Coll, DataSet, Movement, MoveType, PayMethod, Payment, Product, Purchase, Punch, PunchPhoto, Refund, RefundLine,
   Role, Sale, ScanEvent, Settings, Shift, User,
 } from './types';
-import { defaultSettings } from './types';
-import { hashPin, riyadhDate, uid } from './util';
+import { defaultAttendance, defaultSettings } from './types';
+import { nextKind } from './attendance';
+import { hashPin, normDigits, riyadhDate, uid } from './util';
 import { isoUtc, phase1Qr } from './zatca';
 
 export interface CartLine { key: string; pid: string; qty: number; disc: number; price?: number; amount?: number }
 export interface Cart { id: string; lines: CartLine[]; orderDisc: number; customer?: { name?: string; vatNo?: string } }
 export const newCart = (): Cart => ({ id: uid(), lines: [], orderDisc: 0 });
 
-const ROLE_RANK: Record<Role, number> = { cashier: 1, supervisor: 2, owner: 3 };
+const ROLE_RANK: Record<Role, number> = { staff: 0, cashier: 1, supervisor: 2, owner: 3 };
 export const roleAtLeast = (r: Role, min: Role) => ROLE_RANK[r] >= ROLE_RANK[min];
 export const CARD_METHODS: PayMethod[] = ['mada', 'visa', 'mc', 'applepay', 'other'];
 
@@ -29,6 +30,7 @@ export class PosStore {
 
   async init() {
     this.data = await this.repo.start(() => this.bump());
+    this.purgePhotos().catch(() => {});
     return this;
   }
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
@@ -58,7 +60,10 @@ export class PosStore {
   }
 
   // ---------- lookups ----------
-  get settings(): Settings { return { ...defaultSettings(), ...(this.data.settings[0] || {}) }; }
+  get settings(): Settings {
+    const saved = (this.data.settings[0] || {}) as Partial<Settings>;
+    return { ...defaultSettings(), ...saved, attendance: { ...defaultAttendance(), ...(saved.attendance || {}) } };
+  }
   product(id: string) { return this.data.products.find((p) => p.id === id); }
   get activeProducts() { return this.data.products.filter((p) => p.active); }
 
@@ -100,7 +105,7 @@ export class PosStore {
 
   // ---------- users ----------
   async login(userId: string, pin: string) {
-    const u = this.data.users.find((x) => x.id === userId && x.active);
+    const u = this.data.users.find((x) => x.id === userId && x.active && x.role !== 'staff');
     if (!u) return false;
     if ((await hashPin(pin, u.id)) !== u.pinHash) return false;
     this.user = u; this.bump();
@@ -115,7 +120,8 @@ export class PosStore {
     return null;
   }
   async saveUser(u: Omit<User, 'pinHash'> & { pinHash?: string }, pin?: string) {
-    const rec: User = { ...u, pinHash: pin ? await hashPin(pin, u.id) : u.pinHash || '' } as User;
+    const rec: User = { ...u, badge: u.badge || this.newBadge(), pinHash: pin ? await hashPin(pin, u.id) : u.pinHash || '' } as User;
+    if (this.data.users.some((x) => x.id !== rec.id && x.badge === rec.badge)) rec.badge = this.newBadge();
     if (!rec.pinHash) throw new PosError('الرقم السري مطلوب');
     if (pin && this.data.users.some((x) => x.id !== u.id && x.active)) {
       for (const x of this.data.users) if (x.id !== u.id && x.active && (await hashPin(pin, x.id)) === x.pinHash) throw new PosError('هذا الرقم السري مستخدم لموظف آخر');
@@ -375,6 +381,74 @@ export class PosStore {
     await this.repo.wipe();
     if (!this.repo.snapshot) for (const c of Object.keys(this.data)) (this.data as any)[c] = [];
     this.user = null; this.bump();
+  }
+
+  // ---------- attendance ----------
+  newBadge(): string {
+    // '99' + 8 digits: digits read correctly whatever keyboard language the tablet uses
+    for (;;) {
+      let c = '99'; for (let i = 0; i < 8; i++) c += Math.floor(Math.random() * 10);
+      if (!this.data.users.some((u) => u.badge === c) && !this.data.products.some((p) => p.barcodes.includes(c) || p.sku === c)) return c;
+    }
+  }
+  userByBadge(code: string) {
+    const c = normDigits(code).trim();
+    return c ? this.data.users.find((u) => u.active && u.badge === c) || null : null;
+  }
+  async userByPin(pin: string) {
+    for (const u of this.data.users) if (u.active && u.pinHash && (await hashPin(pin, u.id)) === u.pinHash) return u;
+    return null;
+  }
+  /** Clock an employee in or out (decided automatically). Works without anyone logged in to the till. */
+  async punch(u: User, method: Punch['method'], photo: string | null): Promise<{ punch: Punch; duplicate: boolean }> {
+    if (!this.settings.attendance.enabled) throw new PosError('الحضور والانصراف غير مفعّل');
+    const ts = this.now();
+    const last = this.data.attendance.filter((p) => p.userId === u.id && p.kind !== 'void').sort((a, b) => b.ts - a.ts)[0];
+    if (last && ts - last.ts < 120_000) return { punch: last, duplicate: true };
+    const kind = nextKind(this.data.attendance, u.id, ts);
+    const p: Punch = { id: uid(), kind, userId: u.id, userName: u.name, ts, bizDate: riyadhDate(ts), device: this.device, method, createdAt: ts };
+    const items: [Coll, { id: string }][] = [];
+    if (photo) {
+      const ph: PunchPhoto = { id: uid(), punchId: p.id, userId: u.id, ts, data: photo };
+      p.photoId = ph.id; items.push(['photos', ph]);
+    } else p.noPhoto = true;
+    items.push(['attendance', p]);
+    await this.write(items);
+    this.purgePhotos().catch(() => {});
+    return { punch: p, duplicate: false };
+  }
+  /** Supervisor adds a forgotten clock-in/out. The record keeps who added it and why. */
+  async manualPunch(userId: string, kind: 'in' | 'out', ts: number, reason: string) {
+    this.require('supervisor');
+    const me = this.me(); const u = this.data.users.find((x) => x.id === userId);
+    if (!u) throw new PosError('الموظف غير موجود');
+    if (!reason.trim()) throw new PosError('اذكر سبب التعديل');
+    if (!(ts > 0) || ts > this.now() + 60_000) throw new PosError('الوقت غير صحيح');
+    const p: Punch = { id: uid(), kind, userId, userName: u.name, ts, bizDate: riyadhDate(ts), device: this.device, method: 'manual', by: me.name, reason, createdAt: this.now() };
+    await this.write([['attendance', p]]);
+    return p;
+  }
+  /** Supervisor cancels a wrong punch; the original stays on record. */
+  async voidPunch(punchId: string, reason: string) {
+    this.require('supervisor');
+    const me = this.me(); const t = this.data.attendance.find((p) => p.id === punchId);
+    if (!t || t.kind === 'void') throw new PosError('السجل غير موجود');
+    if (!reason.trim()) throw new PosError('اذكر سبب الإلغاء');
+    const ts = this.now();
+    const v: Punch = { id: uid(), kind: 'void', userId: t.userId, userName: t.userName, ts, bizDate: riyadhDate(ts), device: this.device, method: 'manual', target: t.id, by: me.name, reason, createdAt: ts };
+    await this.write([['attendance', v]]);
+  }
+  photo(id?: string) { return id ? this.data.photos.find((p) => p.id === id) : undefined; }
+  /** Deletes attendance photos older than the retention period (default 60 days). */
+  async purgePhotos() {
+    const days = this.settings.attendance.photoDays || 60;
+    const cutoff = this.now() - days * 86400_000;
+    const old = this.data.photos.filter((p) => p.ts < cutoff);
+    if (!old.length) return 0;
+    for (const p of old) await this.repo.remove('photos', p.id);
+    if (!this.repo.snapshot) this.data.photos = this.data.photos.filter((p) => p.ts >= cutoff);
+    this.bump();
+    return old.length;
   }
 
   // ---------- backup ----------

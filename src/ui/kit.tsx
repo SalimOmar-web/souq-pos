@@ -65,8 +65,9 @@ export function confirmDlg(text: string, okLabel = 'تأكيد', danger = false)
   ));
 }
 
-export function PinPad({ onDone, label, busy }: { onDone: (pin: string) => void; label?: string; busy?: boolean }) {
+export function PinPad({ onDone, label, busy, keyboard = true }: { onDone: (pin: string) => void; label?: string; busy?: boolean; keyboard?: boolean }) {
   const [pin, setPin] = useState('');
+  const root = useRef<HTMLDivElement>(null);
   const press = (k: string) => {
     if (busy) return;
     if (k === '⌫') return setPin((p) => p.slice(0, -1));
@@ -74,13 +75,16 @@ export function PinPad({ onDone, label, busy }: { onDone: (pin: string) => void;
     setPin((p) => (p.length < 8 ? p + k : p));
   };
   useEffect(() => {
+    if (!keyboard) return;
     const h = (e: KeyboardEvent) => {
+      // a dialog opened on top (e.g. attendance) owns the keyboard and the barcode scanner
+      if (document.querySelector('.overlay') && !root.current?.closest('.overlay')) return;
       if (/^[0-9]$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('⌫'); else if (e.key === 'Enter') press('✓');
     };
     window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
   });
   return (
-    <div className="pinpad">
+    <div className="pinpad" ref={root}>
       {label && <p className="muted center">{label}</p>}
       <div className="pin-dots" dir="ltr">{Array.from({ length: Math.max(4, pin.length) }).map((_, i) => <span key={i} className={i < pin.length ? 'on' : ''} />)}</div>
       <div className="keys" dir="ltr">

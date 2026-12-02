@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Clock } from 'lucide-react';
+import { ROLE_LABEL, openAttendance } from './Attendance';
 import { validVatNo } from '../core/zatca';
 import { normDigits, uid } from '../core/util';
 import { seedDemo } from '../demo';
@@ -72,7 +74,22 @@ export function Setup() {
 
 export function Login() {
   const s = useStore();
-  const users = s.data.users.filter((u) => u.active);
+  const users = s.data.users.filter((u) => u.active && u.role !== 'staff');
+  const [padKey, setPadKey] = useState(0);
+  useEffect(() => { // an employee scanning their badge on the lock screen clocks in/out
+    let buf = ''; let last = 0;
+    const h = (e: KeyboardEvent) => {
+      if (document.querySelector('.overlay')) return;
+      const now = performance.now(); if (now - last > 80) buf = ''; last = now;
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        const u = buf.length >= 4 ? s.userByBadge(buf) : null; buf = '';
+        if (u) { e.preventDefault(); e.stopPropagation(); setPadKey((k) => k + 1); openAttendance(s, u, 'badge'); }
+        return;
+      }
+      if (e.key.length === 1) buf += e.key;
+    };
+    window.addEventListener('keydown', h, true); return () => window.removeEventListener('keydown', h, true);
+  }, [s]);
   const [uidSel, setUid] = useState<string | null>(users.length === 1 ? users[0].id : null);
   const [err, setErr] = useState('');
   const u = users.find((x) => x.id === uidSel);
@@ -80,13 +97,14 @@ export function Login() {
     <div className="setup">
       <div className="brand-mark" aria-hidden>س</div>
       <h1>{s.settings.storeName}</h1>
-      {!u ? <div className="user-grid">{users.map((x) => <button key={x.id} className="user-tile" onClick={() => { setUid(x.id); setErr(''); }}><b>{x.name}</b><span>{{ owner: 'مالك', supervisor: 'مشرف', cashier: 'كاشير' }[x.role]}</span></button>)}</div>
+      {!u ? <div className="user-grid">{users.map((x) => <button key={x.id} className="user-tile" onClick={() => { setUid(x.id); setErr(''); }}><b>{x.name}</b><span>{ROLE_LABEL[x.role]}</span></button>)}</div>
         : <>
           <p className="lead">{u.name}</p>
-          <PinPad onDone={async (p) => { if (!(await s.login(u.id, p))) setErr('رقم سري غير صحيح'); }} />
+          <PinPad key={padKey} onDone={async (p) => { if (!(await s.login(u.id, p))) setErr('رقم سري غير صحيح'); }} />
           {err && <p className="err center">{err}</p>}
           {users.length > 1 && <button className="link" onClick={() => setUid(null)}>مستخدم آخر</button>}
         </>}
+      {s.settings.attendance.enabled && <button className="btn xl block attend-btn" onClick={() => openAttendance(s)}><Clock className="ic" aria-hidden />الحضور والانصراف</button>}
     </div>
   );
 }

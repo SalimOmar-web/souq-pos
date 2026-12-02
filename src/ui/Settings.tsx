@@ -8,6 +8,7 @@ import { Field, Modal, PinPad, attempt, confirmDlg, openDialog, toast, useStore 
 import { printNode } from './Receipt';
 import { setSoundOn, soundOn } from './feedback';
 import { getTheme, setTheme, type ThemeChoice } from './theme';
+import { AttendanceSettingsCard, ROLE_LABEL, ShiftOverride, printBadge } from './Attendance';
 
 export function SettingsScreen() {
   const s = useStore();
@@ -55,6 +56,8 @@ export function SettingsScreen() {
 
       <Users />
 
+      <AttendanceSettingsCard />
+
       <section className="card"><h2 className="sec">هذا الجهاز</h2>
         <ThemePicker />
         <div className="t-row"><span>رمز الجهاز (بادئة أرقام الفواتير)</span><b className="num">{s.device}</b></div>
@@ -101,9 +104,9 @@ function Users() {
   const edit = (u?: User) => openDialog<void>((close) => <UserDlg u={u} close={close} />);
   return (
     <section className="card"><h2 className="sec">الموظفون والصلاحيات</h2>
-      {s.data.users.map((u) => <div key={u.id} className="t-row"><span>{u.name} · {{ owner: 'مالك', supervisor: 'مشرف', cashier: 'كاشير' }[u.role]}{u.active ? '' : ' (موقوف)'}</span><button className="link" onClick={() => edit(u)}>تعديل</button></div>)}
+      {s.data.users.map((u) => <div key={u.id} className="t-row"><span>{u.name} · {ROLE_LABEL[u.role]}{u.active ? '' : ' (موقوف)'}{u.badge ? <span className="muted num"> · بطاقة {u.badge}</span> : null}</span><span className="row gap">{u.badge && <button className="link" onClick={() => printBadge(s, u)}>طباعة البطاقة</button>}<button className="link" onClick={() => edit(u)}>تعديل</button></span></div>)}
       <button className="btn ghost" onClick={() => edit()}>+ موظف</button>
-      <p className="hint">الكاشير: بيع وورديات. المشرف: + اعتماد الخصم والاسترجاع والمخزون. المالك: + الإعدادات والتقارير الكاملة.</p>
+      <p className="hint">حضور فقط: يسجل حضوره وانصرافه ولا يدخل الكاشير. الكاشير: بيع وورديات. المشرف: + اعتماد الخصم والاسترجاع والمخزون والحضور. المالك: + الإعدادات والتقارير الكاملة. لكل موظف بطاقة حضور تُطبع من هنا.</p>
     </section>
   );
 }
@@ -111,17 +114,23 @@ function UserDlg({ u, close }: { u?: User; close: () => void }) {
   const s = useStore();
   const [name, setName] = useState(u?.name || ''); const [role, setRole] = useState<Role>(u?.role || 'cashier');
   const [active, setActive] = useState(u?.active ?? true); const [pin, setPin] = useState('');
+  const [shift, setShift] = useState<{ shiftStart?: string; shiftEnd?: string }>({ shiftStart: u?.shiftStart, shiftEnd: u?.shiftEnd });
+  const [badge, setBadge] = useState(u?.badge);
   const isLastOwner = u?.role === 'owner' && s.data.users.filter((x) => x.role === 'owner' && x.active).length === 1;
   return (
     <Modal title={u ? 'تعديل موظف' : 'موظف جديد'} onClose={close} footer={<button className="btn primary" onClick={async () => {
       if (!name.trim()) return toast('الاسم مطلوب', true);
       if (!u && !pin) return toast('اختر رقماً سرياً', true);
       if (isLastOwner && (role !== 'owner' || !active)) return toast('يجب بقاء مالك واحد نشط على الأقل', true);
-      if ((await attempt(() => s.saveUser({ id: u?.id || uid(), name: name.trim(), role, active, pinHash: u?.pinHash }, pin || undefined), 'تم الحفظ')) !== undefined) close();
+      const saved = await attempt(() => s.saveUser({ id: u?.id || uid(), name: name.trim(), role, active, pinHash: u?.pinHash, badge, ...shift }, pin || undefined), 'تم الحفظ');
+      if (saved !== undefined) { close(); if (!u && typeof saved === 'object') printBadge(s, saved as User); }
     }}>حفظ</button>}>
       <Field label="الاسم"><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-      <Field label="الصلاحية"><div className="seg">{(['cashier', 'supervisor', 'owner'] as Role[]).map((r) => <button key={r} className={role === r ? 'on' : ''} onClick={() => setRole(r)}>{{ owner: 'مالك', supervisor: 'مشرف', cashier: 'كاشير' }[r]}</button>)}</div></Field>
+      <div className="field"><span className="lbl">الصلاحية</span><div className="seg">{(['staff', 'cashier', 'supervisor', 'owner'] as Role[]).map((r) => <button key={r} className={role === r ? 'on' : ''} onClick={() => setRole(r)}>{ROLE_LABEL[r]}</button>)}</div></div>
       {u && <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> نشط</label>}
+      <ShiftOverride u={shift} onChange={setShift} st={s.settings} />
+      {u && <div className="t-row"><span>بطاقة الحضور <b className="num">{badge}</b></span><button className="link" onClick={() => { setBadge(s.newBadge()); toast('سيُلغى رمز البطاقة القديمة عند الحفظ — اطبع البطاقة الجديدة'); }}>إصدار بطاقة جديدة (بطاقة مفقودة)</button></div>}
+      {!u && <p className="hint">بعد الحفظ تُطبع بطاقة الحضور للموظف تلقائياً.</p>}
       <p className="lbl">{u ? 'رقم سري جديد (اتركه فارغاً للإبقاء)' : 'الرقم السري'}{pin ? ' ✓' : ''}</p>
       <PinPad onDone={(p) => { setPin(p); toast('تم تحديد الرقم السري'); }} />
     </Modal>
