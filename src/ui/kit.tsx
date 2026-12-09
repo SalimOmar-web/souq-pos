@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState, useSyncE
 import { CircleAlert, CircleCheck, X } from 'lucide-react';
 import type { PosStore } from '../core/store';
 import type { Role, User } from '../core/types';
+import { normDigits } from '../core/util';
 
 export const StoreCtx = createContext<PosStore>(null as any);
 export function useStore() {
@@ -95,6 +96,54 @@ export function PinPad({ onDone, label, busy, keyboard = true }: { onDone: (pin:
         ))}
       </div>
     </div>
+  );
+}
+
+/**
+ * Number pad inside a window, used instead of the tablet's on-screen keyboard (which covers half the screen).
+ * A physical keyboard or the scanner still types into it while its window is the top one.
+ */
+export function NumPad({ onChange, decimal = true, maxLen = 9, onEnter }: { onChange: (f: (v: string) => string) => void; decimal?: boolean; maxLen?: number; onEnter?: () => void }) {
+  const root = useRef<HTMLDivElement>(null);
+  const opts = useRef({ decimal, maxLen, onEnter }); opts.current = { decimal, maxLen, onEnter };
+  const press = (k: string) => onChange((v) => {
+    const { decimal: dec, maxLen: max } = opts.current;
+    if (k === '⌫') return v.slice(0, -1);
+    if (k === '.') return !dec || v.includes('.') ? v : (v || '0') + '.';
+    if (dec && v.includes('.') && v.split('.')[1].length >= 2) return v;
+    if (v.replace('.', '').length >= max) return v;
+    return v === '0' ? k : v + k;
+  });
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const overlays = document.querySelectorAll('.overlay');
+      const mine = root.current?.closest('.overlay');
+      if (!mine || overlays[overlays.length - 1] !== mine) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+      const d = normDigits(e.key);
+      if (/^[0-9]$/.test(d)) { e.preventDefault(); press(d); }
+      else if (e.key === '.' || e.key === ',' || e.key === '٫') { e.preventDefault(); press('.'); }
+      else if (e.key === 'Backspace') { e.preventDefault(); press('⌫'); }
+      else if (e.key === 'Enter') { e.preventDefault(); opts.current.onEnter?.(); }
+    };
+    window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="numpad" dir="ltr" ref={root}>
+      {['1', '2', '3', '4', '5', '6', '7', '8', '9', decimal ? '.' : '', '0', '⌫'].map((k, i) => k
+        ? <button key={k} type="button" className={'key' + (k === '⌫' ? ' del' : '')} onClick={() => press(k)} aria-label={k === '⌫' ? 'مسح رقم' : k}>{k}</button>
+        : <span key={'x' + i} />)}
+    </div>
+  );
+}
+
+/** The number being entered with the pad, shown large. Tapping it selects it when a window has two numbers. */
+export function NumDisplay({ value, placeholder = '0', unit, active = true, onClick, label }: { value: string; placeholder?: string; unit?: string; active?: boolean; onClick?: () => void; label: string }) {
+  return (
+    <button type="button" className={'num-display' + (active ? ' on' : '')} onClick={onClick} aria-label={label} aria-pressed={active}>
+      <span className="num" dir="ltr">{value || <span className="ph">{placeholder}</span>}</span>{unit && <small>{unit}</small>}
+    </button>
   );
 }
 

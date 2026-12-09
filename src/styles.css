@@ -341,3 +341,44 @@ button.printer-chip { font: inherit; font-size: 13px; font-weight: 700; cursor: 
   .nav a { min-height: 60px; gap: 3px }
   .nav a .ni { height: 28px }
 }
+
+/* ---------- number pad windows (weight, payment, card): no system keyboard ---------- */
+.numentry { display: grid; gap: 14px }
+.ne-main { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
+.ne-main .quick { margin: 0 }
+.ne-main .pay-sec { margin: 0 }
+.ne-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap }
+.ne-note { margin: 0; font-size: 16px }
+.ne-cash { display: flex; gap: 8px; align-items: stretch } .ne-cash .num-display { flex: 1 } .ne-cash .btn { flex: none; min-height: 64px }
+.num-display { width: 100%; min-height: 64px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border: 2px solid var(--line-strong); border-radius: var(--r); background: var(--surface); color: var(--ink); font: inherit; font-size: 30px; font-weight: 700; cursor: pointer }
+.num-display.on { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft) }
+.num-display .ph { color: var(--subtle); font-weight: 600 }
+.num-display small { font-size: 15px; color: var(--muted); font-weight: 600 }
+.numpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; align-content: start }
+.numpad .key { min-height: 58px; font-size: 24px }
+.numpad .key.del { color: var(--bad) }
+.quick .btn.on { border-color: var(--primary); color: var(--primary); background: var(--primary-soft) }
+@media (min-width: 700px) {
+  .numentry { grid-template-columns: minmax(0, 1fr) 252px; align-items: start }
+}
+@media (max-height: 640px) {
+  .modal-h { padding: 8px 14px } .modal-b { padding: 10px 14px }
+  .modal-f { padding-top: 8px; padding-bottom: calc(8px + env(safe-area-inset-bottom)) } .modal-f .btn.xl { min-height: 50px }
+  .numpad { gap: 6px } .numpad .key { min-height: 46px; font-size: 21px }
+  .num-display { min-height: 52px; font-size: 26px } .ne-cash .btn { min-height: 52px }
+  .ne-main { gap: 8px } .ne-main .pay-sec { padding: 10px 12px } .pay-total { margin-bottom: 6px } .pay-total b { font-size: 26px }
+  .pay-sec h3 { margin-bottom: 6px } .change-banner { padding: 6px } .change-banner b { font-size: 22px }
+}
+.pay-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px }
+.pay-head h3 { margin: 0 !important } .pay-head b { font-size: 30px; color: var(--ink) }
+.change-banner.row-banner { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; margin-top: 10px }
+.change-banner.row-banner b { display: inline; font-size: 24px }
+.numentry > .numpad { width: 100%; max-width: 420px; justify-self: center }
+.toasts { pointer-events: none }
+@media (max-height: 640px) { .pay-head b { font-size: 25px } .ne-main .field { gap: 2px } .pay-sec .quick .btn { min-height: 44px } }
+.ne-main .field { margin-bottom: 0 }
+@media (max-height: 500px) {
+  .modal-h { padding: 5px 14px } .modal-h .icon-btn { width: 38px; height: 38px; min-height: 38px }
+  .ne-main .pay-sec { padding: 8px 10px } .pay-head { margin-bottom: 4px } .change-banner.row-banner { margin-top: 6px; padding: 4px 12px }
+  .ne-main { gap: 6px } .pay-sec .quick .btn { min-height: 42px }
+}

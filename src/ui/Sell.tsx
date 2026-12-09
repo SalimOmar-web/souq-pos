@@ -6,7 +6,7 @@ import type { Cart, CartLine } from '../core/store';
 import type { PayMethod, Payment, Product, Sale } from '../core/types';
 import { normAr, normDigits, uid } from '../core/util';
 import { METHOD_LABEL } from '../core/reports';
-import { Field, Modal, StoreCtx, approve, attempt, confirmDlg, openDialog, toast, useAutoFocus, useDebounced, useStore } from './kit';
+import { Field, Modal, NumDisplay, NumPad, StoreCtx, approve, attempt, confirmDlg, openDialog, toast, useAutoFocus, useDebounced, useStore } from './kit';
 import { ReceiptActions, SaleReceipt, printNode } from './Receipt';
 import { getPref, printerConnected, usbPrintingSupported } from '../devices/usbPrinter';
 import { scanBarcode } from './Scanner';
@@ -289,22 +289,29 @@ function DoneDlg({ sale, close }: { sale: Sale; close: (next?: string) => void }
 export function askWeight(p: Product): Promise<{ qty: number; amount?: number } | null> {
   return openDialog<{ qty: number; amount?: number } | null>((close) => <WeightDlg p={p} close={close} />);
 }
-function WeightDlg({ p, close, initial }: { p: Product; close: (w: { qty: number; amount?: number } | null) => void; initial?: number }) {
+function WeightDlg({ p, close }: { p: Product; close: (w: { qty: number; amount?: number } | null) => void }) {
   const [mode, setMode] = useState<'g' | 'sar'>('g');
-  const [v, setV] = useState(initial ? String(initial) : '');
-  const ref = useAutoFocus<HTMLInputElement>();
-  const n = Number(normDigits(v).replace(',', '.'));
-  const grams = mode === 'g' ? Math.round(n) : (p.price > 0 ? roundHalfUp((toH(v) * 1000) / p.price) : 0);
+  const [v, setV] = useState('');
+  const n = Number(v || 0);
+  const grams = mode === 'g' ? Math.round(n) : (p.price > 0 ? roundHalfUp((toH(v || '0') * 1000) / p.price) : 0);
   const ok = grams > 0 && grams < 1_000_000;
-  const result = () => close(mode === 'sar' ? { qty: grams, amount: toH(v) } : { qty: grams });
-  const shownAmount = mode === 'sar' ? toH(v) : lineAmount(p.price, grams);
+  const result = () => { if (ok) close(mode === 'sar' ? { qty: grams, amount: toH(v) } : { qty: grams }); };
+  const shownAmount = mode === 'sar' ? toH(v || '0') : lineAmount(p.price, grams);
+  const pick = (m: 'g' | 'sar') => { setMode(m); setV(''); };
   return (
-    <Modal title={p.name} onClose={() => close(null)} footer={<button className="btn primary xl block" disabled={!ok} onClick={result}>إضافة {ok ? fmtQty(grams, 'kg') : ''}</button>}>
-      <p className="muted center">سعر الكيلو <b className="num">{sar(p.price)}</b></p>
-      <div className="seg"><button className={mode === 'g' ? 'on' : ''} onClick={() => { setMode('g'); setV(''); }}>بالوزن (غرام)</button><button className={mode === 'sar' ? 'on' : ''} onClick={() => { setMode('sar'); setV(''); }}>بالمبلغ (ريال)</button></div>
-      <input ref={ref} className="big-input num" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && ok) result(); }} placeholder={mode === 'g' ? '250' : '20'} aria-label="الكمية" />
-      <div className="quick">{(mode === 'g' ? [100, 250, 500, 1000] : [10, 20, 50, 100]).map((x) => <button key={x} className="btn ghost" onClick={() => setV(String(x))}>{mode === 'g' ? (x === 1000 ? '1 كغ' : x + ' غ') : x + ' ر.س'}</button>)}</div>
-      {ok && <p className="center lead">{mode === 'sar' ? <>زِن تقريباً <b className="num">{fmtQty(grams, 'kg')}</b> · </> : null}المبلغ <b className="num">{sar(shownAmount)}</b></p>}
+    <Modal wide title={p.name} onClose={() => close(null)} footer={<button className="btn primary xl block" disabled={!ok} onClick={result}>{ok ? <>إضافة <span className="num">{fmtQty(grams, 'kg')} · {sar(shownAmount)}</span></> : 'أدخل الوزن أو المبلغ'}</button>}>
+      <div className="numentry">
+        <div className="ne-main">
+          <div className="ne-head">
+            <div className="seg"><button className={mode === 'g' ? 'on' : ''} onClick={() => pick('g')}>بالوزن (غرام)</button><button className={mode === 'sar' ? 'on' : ''} onClick={() => pick('sar')}>بالمبلغ (ريال)</button></div>
+            <span className="muted">سعر الكيلو <b className="num">{sar(p.price)}</b></span>
+          </div>
+          <NumDisplay value={v} placeholder={mode === 'g' ? '0' : '0.00'} unit={mode === 'g' ? 'غرام' : 'ريال'} label="الكمية" />
+          <div className="quick">{(mode === 'g' ? [100, 250, 500, 1000] : [10, 20, 50, 100]).map((x) => <button key={x} className={'btn ghost' + (v === String(x) ? ' on' : '')} onClick={() => setV(String(x))}>{mode === 'g' ? (x === 1000 ? '1 كغ' : x + ' غ') : x + ' ر.س'}</button>)}</div>
+          {ok && mode === 'sar' && <p className="center ne-note">زِن تقريباً <b className="num">{fmtQty(grams, 'kg')}</b></p>}
+        </div>
+        <NumPad onChange={setV} decimal={mode === 'sar'} maxLen={mode === 'g' ? 6 : 7} onEnter={result} />
+      </div>
     </Modal>
   );
 }
@@ -364,7 +371,6 @@ function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null
   const change = (isNaN(tendered) ? 0 : tendered) - cashApplied;
   // change of 500 riyals or more means a wrong number (or a barcode scanned into the field), never real cash
   const tooMuch = change >= 50_000;
-  const ref = useAutoFocus<HTMLInputElement>();
 
   const addCard = async (m: PayMethod) => {
     const p = await openDialog<Payment | null>((c) => <CardDlg method={m} def={due > 0 ? due : remaining} max={remaining} close={c} />);
@@ -382,36 +388,48 @@ function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null
     if (sale) close(sale);
   };
   return (
-    <Modal title="الدفع" onClose={() => close(null)} footer={<button className="btn pay xl block" disabled={due > 0 || busy || tooMuch} onClick={() => finish()}>{due > 0 ? `المتبقي ${sar(due)}` : 'إتمام البيع ✓'}</button>}>
-      <section className="pay-sec">
-        <h3><Banknote className="ic" aria-hidden />المبلغ المطلوب</h3>
-        <div className="pay-total"><span>الإجمالي</span><b className="num">{sar(total)}</b></div>
-        <button className="btn ghost block" disabled={remaining === 0} onClick={() => setCash(fmt(remaining).replace(/,/g, ''))}>المبلغ كاملاً</button>
-        <Field label="المبلغ المستلم">
-          <input ref={ref} className="big-input num" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && due === 0 && !tooMuch) finish(); }} placeholder={remaining ? fmt(remaining) : '0.00'} />
-        </Field>
-        {tooMuch ? <p className="err">المبلغ المستلم غير منطقي — تأكد من الرقم</p> : change > 0 && <div className="change-banner">الباقي <b className="num">{sar(change)}</b></div>}
-      </section>
-      <section className="pay-sec">
-        <h3><CreditCard className="ic" aria-hidden />نوع الدفع بالبطاقة</h3>
-        <p className="hint">أدخل المبلغ في جهاز الدفع، ثم سجّل رقم الموافقة.</p>
-        <div className="quick">{PAY_CARD_METHODS.map((m) => <button key={m} className="btn ghost" disabled={remaining === 0} onClick={() => addCard(m)}>{METHOD_LABEL[m]}</button>)}</div>
-        {cards.map((c, i) => <div key={i} className="t-row"><span>{METHOD_LABEL[c.method]} · موافقة {c.approval}</span><span className="num">{fmt(c.amount)} <button className="link danger-t" onClick={() => setCards(cards.filter((_, j) => j !== i))}>حذف</button></span></div>)}
-      </section>
+    <Modal wide title="الدفع" onClose={() => close(null)} footer={<button className="btn pay xl block" disabled={due > 0 || busy || tooMuch} onClick={() => finish()}>{due > 0 ? `المتبقي ${sar(due)}` : 'إتمام البيع ✓'}</button>}>
+      <div className="numentry">
+        <div className="ne-main">
+          <section className="pay-sec">
+            <div className="pay-head"><h3><Banknote className="ic" aria-hidden />المبلغ المطلوب</h3><b className="num">{sar(total)}</b></div>
+            <Field group label="المبلغ المستلم">
+              <div className="ne-cash">
+                <NumDisplay value={cash} placeholder={remaining ? fmt(remaining) : '0.00'} unit="ريال" label="المبلغ المستلم" />
+                <button className="btn ghost" disabled={remaining === 0} onClick={() => setCash(fmt(remaining).replace(/,/g, ''))}>المبلغ كاملاً</button>
+              </div>
+            </Field>
+            {tooMuch ? <p className="err">المبلغ المستلم غير منطقي — تأكد من الرقم</p> : change > 0 && <div className="change-banner row-banner">الباقي للعميل <b className="num">{sar(change)}</b></div>}
+          </section>
+          <section className="pay-sec">
+            <h3><CreditCard className="ic" aria-hidden />نوع الدفع بالبطاقة</h3>
+            <div className="quick">{PAY_CARD_METHODS.map((m) => <button key={m} className="btn ghost" disabled={remaining === 0} onClick={() => addCard(m)}>{METHOD_LABEL[m]}</button>)}</div>
+            {cards.map((c, i) => <div key={i} className="t-row"><span>{METHOD_LABEL[c.method]} · موافقة {c.approval}</span><span className="num">{fmt(c.amount)} <button className="link danger-t" onClick={() => setCards(cards.filter((_, j) => j !== i))}>حذف</button></span></div>)}
+          </section>
+        </div>
+        <NumPad onChange={setCash} onEnter={() => { if (due === 0 && !tooMuch) finish(); }} />
+      </div>
     </Modal>
   );
 }
 function CardDlg({ method, def, max, close }: { method: PayMethod; def: number; max: number; close: (p: Payment | null) => void }) {
-  const [amt, setAmt] = useState(fmt(def).replace(/,/g, ''));
+  const [amt, setAmt] = useState(''); // empty = the amount still due
   const [appr, setAppr] = useState('');
-  const ref = useAutoFocus<HTMLInputElement>();
-  const a = toH(amt);
+  const [target, setTarget] = useState<'appr' | 'amt'>('appr');
+  const a = amt ? toH(amt) : def;
   const ok = a > 0 && a <= max && appr.trim().length >= 4;
+  const confirm = () => { if (ok) close({ method, amount: a, approval: appr.trim() }); };
   return (
-    <Modal title={`دفع ${METHOD_LABEL[method]}`} onClose={() => close(null)} footer={<button className="btn primary block" disabled={!ok} onClick={() => close({ method, amount: a, approval: appr.trim() })}>تأكيد الموافقة من الجهاز</button>}>
+    <Modal wide title={`دفع ${METHOD_LABEL[method]}`} onClose={() => close(null)} footer={<button className="btn primary xl block" disabled={!ok} onClick={confirm}>تأكيد الموافقة من الجهاز</button>}>
       <p className="muted">أدخل المبلغ في جهاز الدفع، وبعد ظهور «مقبولة» اكتب رقم الموافقة المطبوع على إيصال الجهاز.</p>
-      <Field label="المبلغ"><input className="num" inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value)} /></Field>
-      <Field label="رقم الموافقة (Approval code)"><input ref={ref} className="num" dir="ltr" value={appr} onChange={(e) => setAppr(normDigits(e.target.value).replace(/\s/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter' && ok) close({ method, amount: a, approval: appr.trim() }); }} maxLength={12} /></Field>
+      <div className="numentry">
+        <div className="ne-main">
+          <Field group label="رقم الموافقة (Approval code)"><NumDisplay value={appr} placeholder="------" active={target === 'appr'} onClick={() => setTarget('appr')} label="رقم الموافقة" /></Field>
+          <Field group label="المبلغ" hint={target === 'amt' ? '' : 'اضغط على المبلغ لتغييره (دفع جزئي)'}><NumDisplay value={amt} placeholder={fmt(def)} unit="ريال" active={target === 'amt'} onClick={() => setTarget('amt')} label="المبلغ" /></Field>
+          {a > max && <p className="err">المبلغ أكبر من المتبقي ({fmt(max)})</p>}
+        </div>
+        <NumPad key={target} onChange={target === 'appr' ? setAppr : setAmt} decimal={target === 'amt'} maxLen={target === 'appr' ? 12 : 7} onEnter={confirm} />
+      </div>
     </Modal>
   );
 }
