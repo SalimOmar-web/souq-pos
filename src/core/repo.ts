@@ -16,6 +16,11 @@ export interface Repo {
   snapshot?(): DataSet;
   /** erase every record (used to end a demo and start the real business) */
   wipe(): Promise<void>;
+  /** collections not loaded at start-up, read one record at a time instead (attendance photos) */
+  lazy?: Coll[];
+  get?(coll: Coll, id: string): Promise<any>;
+  /** deletes records of a lazy collection older than `cutoff` (by their `ts`) */
+  purgeOlder?(coll: Coll, cutoff: number): Promise<number>;
 }
 
 export const emptyData = (): DataSet => Object.fromEntries(COLLS.map((c) => [c, []])) as unknown as DataSet;

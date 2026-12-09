@@ -235,7 +235,8 @@ export function AttendanceScreen() {
 }
 
 function Thumb({ s, p }: { s: PosStore; p?: Punch }) {
-  const ph = s.photo(p?.photoId);
+  const [ph, setPh] = useState(() => s.photo(p?.photoId));
+  useEffect(() => { let live = true; if (!ph && p?.photoId) s.loadPhoto(p.photoId).then((x) => { if (live && x) setPh(x); }); return () => { live = false; }; }, [p?.photoId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!ph) return <span className="thumb none" aria-hidden><UserRound /></span>;
   return <button className="thumb" onClick={() => openDialog<void>((c) => <Modal title={`${p!.userName} — ${p!.kind === 'in' ? 'حضور' : 'انصراف'} ${fmtTime(p!.ts)}`} onClose={() => c()}><img className="photo-big" src={ph.data} alt={`صورة ${p!.userName}`} /></Modal>)} aria-label={`صورة ${p!.userName}`}><img src={ph.data} alt="" /></button>;
 }

@@ -7,26 +7,31 @@ const BAND = 200; // rows per GS v 0 command, well inside every TM model's limit
 
 export function escposRaster(bm: Bitmap, opts: { cut?: boolean; feedLines?: number; openDrawer?: boolean } = {}): Uint8Array {
   const rowBytes = Math.ceil(bm.width / 8);
-  const out: number[] = [0x1b, 0x40]; // ESC @  initialise
-  out.push(0x1b, 0x61, 0x00); // ESC a 0  left-justify the image
+  const bands = Math.ceil(bm.height / BAND);
+  const out = new Uint8Array(5 + bands * 8 + rowBytes * bm.height + 3 + 4 + 5);
+  let o = 0;
+  const put = (...b: number[]) => { for (const x of b) out[o++] = x; };
+  put(0x1b, 0x40); // ESC @  initialise
+  put(0x1b, 0x61, 0x00); // ESC a 0  left-justify the image
   for (let y0 = 0; y0 < bm.height; y0 += BAND) {
     const rows = Math.min(BAND, bm.height - y0);
-    out.push(0x1d, 0x76, 0x30, 0x00, rowBytes & 0xff, rowBytes >> 8, rows & 0xff, rows >> 8); // GS v 0 m=0
+    put(0x1d, 0x76, 0x30, 0x00, rowBytes & 0xff, rowBytes >> 8, rows & 0xff, rows >> 8); // GS v 0 m=0
     for (let y = y0; y < y0 + rows; y++) {
+      const row = y * bm.width;
       for (let bx = 0; bx < rowBytes; bx++) {
         let byte = 0;
         for (let bit = 0; bit < 8; bit++) {
           const x = bx * 8 + bit;
-          if (x < bm.width && bm.data[y * bm.width + x]) byte |= 0x80 >> bit;
+          if (x < bm.width && bm.data[row + x]) byte |= 0x80 >> bit;
         }
-        out.push(byte);
+        out[o++] = byte;
       }
     }
   }
-  out.push(0x1b, 0x64, opts.feedLines ?? 4); // ESC d n  feed
-  if (opts.cut !== false) out.push(0x1d, 0x56, 0x42, 0x00); // GS V 66 0  feed to cutter, partial cut
-  if (opts.openDrawer) out.push(0x1b, 0x70, 0x00, 0x19, 0xfa); // ESC p 0  drawer kick, pin 2
-  return Uint8Array.from(out);
+  put(0x1b, 0x64, opts.feedLines ?? 4); // ESC d n  feed
+  if (opts.cut !== false) put(0x1d, 0x56, 0x42, 0x00); // GS V 66 0  feed to cutter, partial cut
+  if (opts.openDrawer) put(0x1b, 0x70, 0x00, 0x19, 0xfa); // ESC p 0  drawer kick, pin 2
+  return out.slice(0, o);
 }
 
 /** Reads back the raster image from ESC/POS bytes (used by tests to prove the encoding is lossless). */

@@ -83,9 +83,17 @@ export async function forgetPrinter() {
 }
 
 export async function sendToPrinter(bytes: Uint8Array) {
-  const d = await ready();
-  for (let i = 0; i < bytes.length; i += 4096) {
-    const r = await d.transferOut(endpoint, bytes.subarray(i, i + 4096));
+  let d: UsbDevice;
+  try { d = await ready(); } catch (e: any) {
+    if (!device) throw e;
+    // the tablet slept or the cable was re-plugged: reopen once before giving up
+    try { await device.close(); } catch { /* already closed */ }
+    try { d = await ready(); } catch { throw new Error('تعذّر الاتصال بالطابعة — افصل كابل USB وأعد توصيله ثم اطبع مرة أخرى'); }
+  }
+  for (let i = 0; i < bytes.length; i += 16384) {
+    let r: { status: string };
+    try { r = await d.transferOut(endpoint, bytes.subarray(i, i + 16384)); }
+    catch { throw new Error(device ? 'انقطع الاتصال بالطابعة أثناء الطباعة — اطبع مرة أخرى' : 'الطابعة فُصلت — أعد توصيل كابل USB'); }
     if (r.status !== 'ok') throw new Error('توقفت الطباعة — تأكد من الورق وغطاء الطابعة');
   }
 }

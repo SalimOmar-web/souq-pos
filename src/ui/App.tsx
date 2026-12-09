@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ChartColumn, Clock, Lock, Moon, Package, ReceiptText, Settings as SettingsIcon, ShoppingCart, Sun, Wallet, type LucideIcon } from 'lucide-react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { ChartColumn, Clock, Lock, Moon, Package, Printer, ReceiptText, Settings as SettingsIcon, ShoppingCart, Sun, Wallet, type LucideIcon } from 'lucide-react';
 import { isDark, setTheme, watchSystemTheme } from './theme';
 import { roleAtLeast } from '../core/store';
 import type { Role } from '../core/types';
@@ -8,6 +8,8 @@ import { InventoryScreen } from './Inventory';
 import { AttendanceScreen, openAttendance } from './Attendance';
 import { UiHost, useStore } from './kit';
 import { PrintArea } from './Receipt';
+import { onPrinterChange, pairPrinter, printerConnected, usbPrintingSupported } from '../devices/usbPrinter';
+import { toast } from './kit';
 import { ReportsScreen } from './Reports';
 import { SalesScreen } from './Sales';
 import { Sell } from './Sell';
@@ -53,6 +55,7 @@ export function App({ warning }: { warning?: string }) {
         <header className="top">
           <div className="brand"><span className="brand-mark sm" aria-hidden>س</span><b>{st.storeName}</b></div>
           <span className={'chip-status ' + chip.c} title="حالة الحفظ">{chip.t}</span>
+          <PrinterChip />
           <div className="who">{st.attendance.enabled && <button className="btn sm ghost-inv" onClick={() => openAttendance(s)} title="تسجيل حضور / انصراف"><Clock className="ic" aria-hidden /><span className="only-wide">الحضور</span></button>}<span>{s.user.name}</span><button className="icon-btn" onClick={() => { setTheme(isDark() ? 'light' : 'dark'); tick((x) => x + 1); }} aria-label={isDark() ? 'الوضع الفاتح' : 'الوضع الداكن'} title={isDark() ? 'الوضع الفاتح' : 'الوضع الداكن'}>{isDark() ? <Sun className="ic" aria-hidden /> : <Moon className="ic" aria-hidden />}</button><button className="btn sm ghost-inv" onClick={() => s.logout()}><Lock className="ic" aria-hidden />قفل</button></div>
         </header>
         {(st.demo || warning) && <div className={'banner' + (warning ? ' bad' : '')}>{warning || 'وضع التجربة — الفواتير ليست حقيقية'}</div>}
@@ -67,4 +70,16 @@ export function App({ warning }: { warning?: string }) {
     );
   }
   return <>{body}<UiHost /><PrintArea /></>;
+}
+
+/** Receipt printer status, always in sight. When it is not connected, one tap reconnects it. */
+function PrinterChip() {
+  const on = useSyncExternalStore(onPrinterChange, printerConnected);
+  if (!usbPrintingSupported()) return null;
+  if (on) return <span className="chip-status good printer-chip" title="الطابعة متصلة"><Printer className="ic" aria-hidden /><span className="only-wide">الطابعة متصلة</span></span>;
+  return (
+    <button className="chip-status bad printer-chip" onClick={() => pairPrinter().then((n) => toast('تم ربط الطابعة: ' + n), (e) => toast(e?.message || 'تعذّر ربط الطابعة', true))}>
+      <Printer className="ic" aria-hidden />الطابعة غير متصلة — اضغط للربط
+    </button>
+  );
 }

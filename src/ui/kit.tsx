@@ -40,12 +40,14 @@ export async function attempt<T>(fn: () => Promise<T> | T, ok?: string): Promise
 }
 
 export function Modal({ title, onClose, children, wide, footer }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean; footer?: React.ReactNode }) {
+  // the second tap of a quick double tap lands on the dimmed background; it must not close the window just opened
+  const opened = useRef(performance.now());
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
   }, [onClose]);
   return (
-    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && performance.now() - opened.current > 450) onClose(); }}>
       <div className={'modal' + (wide ? ' wide' : '')} role="dialog" aria-label={title}>
         <header className="modal-h"><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="إغلاق"><X className="ic" aria-hidden /></button></header>
         <div className="modal-b">{children}</div>
@@ -113,7 +115,9 @@ function ApproveDlg({ store, min, why, close }: { store: PosStore; min: Role; wh
   );
 }
 
-export function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
+export function Field({ label, children, hint, group }: { label: string; children: React.ReactNode; hint?: string; group?: boolean }) {
+  // a row of choice buttons must not sit inside <label>: tapping the caption would press the first button
+  if (group) return <div className="field" role="group" aria-label={label}><span className="lbl">{label}</span>{children}{hint && <span className="hint">{hint}</span>}</div>;
   return <label className="field"><span className="lbl">{label}</span>{children}{hint && <span className="hint">{hint}</span>}</label>;
 }
 

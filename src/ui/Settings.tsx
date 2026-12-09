@@ -35,7 +35,7 @@ export function SettingsScreen() {
           <Field label="السجل التجاري"><input dir="ltr" value={f.crNo} onChange={(e) => set('crNo', normDigits(e.target.value))} /></Field>
           <label className="check"><input type="checkbox" checked={f.vatRegistered} onChange={(e) => set('vatRegistered', e.target.checked)} /> مسجل في ضريبة القيمة المضافة</label>
           {f.vatRegistered && <Field label="الرقم الضريبي"><input dir="ltr" className="num" value={f.vatNo} maxLength={15} onChange={(e) => set('vatNo', normDigits(e.target.value))} /></Field>}
-          <Field label="عرض الإيصال"><div className="seg"><button className={f.receiptWidth === 80 ? 'on' : ''} onClick={() => set('receiptWidth', 80)}>80 مم</button><button className={f.receiptWidth === 58 ? 'on' : ''} onClick={() => set('receiptWidth', 58)}>58 مم</button></div></Field>
+          <Field group label="عرض الإيصال"><div className="seg"><button className={f.receiptWidth === 80 ? 'on' : ''} onClick={() => set('receiptWidth', 80)}>80 مم</button><button className={f.receiptWidth === 58 ? 'on' : ''} onClick={() => set('receiptWidth', 58)}>58 مم</button></div></Field>
           <Field label="أقصى خصم للكاشير بدون اعتماد (%)"><input className="num" inputMode="decimal" value={String(f.maxCashierDiscPct)} onChange={(e) => set('maxCashierDiscPct', Number(normDigits(e.target.value)) || 0)} /></Field>
           <Field label="تذييل الفاتورة"><input value={f.footer} onChange={(e) => set('footer', e.target.value)} /></Field>
           <Field label="سياسة الاستبدال والاسترجاع (تظهر على الفاتورة)"><textarea rows={2} value={f.returnPolicy} onChange={(e) => set('returnPolicy', e.target.value)} /></Field>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Banknote, CreditCard, History, Minus, Pause, Plus, ScanBarcode, Search, ShoppingCart, Trash2, X } from 'lucide-react';
 import { fmt, fmtQty, lineAmount, roundHalfUp, sar, toH } from '../core/money';
 import { newCart, roleAtLeast } from '../core/store';
@@ -6,9 +6,9 @@ import type { Cart, CartLine } from '../core/store';
 import type { PayMethod, Payment, Product, Sale } from '../core/types';
 import { normAr, normDigits, uid } from '../core/util';
 import { METHOD_LABEL } from '../core/reports';
-import { Field, Modal, approve, attempt, confirmDlg, openDialog, toast, useAutoFocus, useDebounced, useStore } from './kit';
+import { Field, Modal, StoreCtx, approve, attempt, confirmDlg, openDialog, toast, useAutoFocus, useDebounced, useStore } from './kit';
 import { ReceiptActions, SaleReceipt, printNode } from './Receipt';
-import { getPref, printerConnected } from '../devices/usbPrinter';
+import { getPref, printerConnected, usbPrintingSupported } from '../devices/usbPrinter';
 import { scanBarcode } from './Scanner';
 import { scanFeedback } from './feedback';
 import { openAttendance } from './Attendance';
@@ -40,10 +40,13 @@ export function Sell() {
     }
   }, [cart.lines]);
   const search = useRef<HTMLInputElement>(null);
+  const cartRef = useRef(cart); cartRef.current = cart;
+  const paying = useRef(false); // a double tap on «الدفع» must not open two payment windows
   const st = s.settings;
 
   const priced = useMemo(() => { try { return s.priceCart(cart); } catch { return null; } }, [cart, s, s.getVersion()]);
-  const products = s.activeProducts;
+  const v = s.getVersion();
+  const products = useMemo(() => s.activeProducts, [s, v]);
   const hasFav = products.some((p) => p.fav);
   const shown = useMemo(() => {
     const n = normAr(dq);
@@ -63,10 +66,10 @@ export function Sell() {
     navigator.vibrate?.(15);
   }, []);
 
-  const tapProduct = async (p: Product) => {
+  const tapProduct = useCallback(async (p: Product) => {
     if (p.unit === 'kg') { const w = await askWeight(p); if (w) addLine(p, w.qty, w.amount); }
     else addLine(p, 1000);
-  };
+  }, [addLine]);
 
   const handleCode = useCallback(async (raw: string) => {
     const code = normDigits(raw).trim();
@@ -74,7 +77,7 @@ export function Sell() {
     const staff = s.userByBadge(code);
     if (staff) { openAttendance(s, staff, 'badge'); return true; } // an employee badge, not a product
     const hit = s.resolveCode(code);
-    s.recordScan(code, 'sale', hit?.product.id, cart.id);
+    s.recordScan(code, 'sale', hit?.product.id, cartRef.current.id);
     scanFeedback(!!hit);
     if (!hit) {
       toast(`باركود غير معروف: ${code}`, true);
@@ -87,7 +90,7 @@ export function Sell() {
     else if (hit.product.unit === 'kg') { const w = await askWeight(hit.product); if (w) addLine(hit.product, w.qty, w.amount); }
     else addLine(hit.product, 1000);
     return true;
-  }, [s, cart.id, addLine]);
+  }, [s, addLine]);
 
   // keyboard-wedge scanners typing while focus is outside the search box
   useEffect(() => {
@@ -138,7 +141,12 @@ export function Sell() {
   const clear = async () => { if (count && await confirmDlg('إلغاء الفاتورة الحالية؟ لن يتأثر المخزون.', 'إلغاء الفاتورة', true)) setCart(newCart()); };
 
   const pay = async () => {
-    if (!priced || !count) return;
+    if (!priced || !count || paying.current) return;
+    paying.current = true;
+    try { await payNow(); } finally { paying.current = false; }
+  };
+  const payNow = async () => {
+    if (!priced) return;
     const d = s.discountPct(cart);
     let approver = undefined;
     if ((d.pct > st.maxCashierDiscPct + 1e-9 || d.priceOverride) && !roleAtLeast(s.user!.role, 'supervisor')) {
@@ -148,20 +156,15 @@ export function Sell() {
     const sale = await openDialog<Sale | null>((close) => <PayDlg total={priced.t.total} close={close} onPay={(pays, tendered) => s.completeSale(cart, pays, tendered, approver)} />);
     if (!sale) return;
     setCart(newCart()); setSheet(false);
-    if (printerConnected() && getPref('auto')) printNode(<SaleReceipt sale={sale} st={st} />, st.receiptWidth).catch((e) => toast(e?.message || 'تعذّرت الطباعة', true));
-    showReceipt(sale);
+    if (getPref('auto')) {
+      // start printing just after the receipt window has appeared, so the cashier sees the change amount at once
+      if (printerConnected()) setTimeout(() => printNode(<SaleReceipt sale={sale} st={st} />, st.receiptWidth).catch((e) => toast(e?.message || 'تعذّرت الطباعة', true)), 80);
+      else if (usbPrintingSupported()) toast('الطابعة غير متصلة — لم تُطبع الفاتورة. اضغط «طباعة» لإعادة الربط', true);
+    }
+    // scanning the next customer's first item closes the receipt and starts the new sale
+    const next = await openDialog<string | undefined>((close) => <DoneDlg sale={sale} close={close} />);
+    if (next) handleCode(next);
   };
-  const showReceipt = (sale: Sale) => openDialog<void>((close) => {
-    const node = <SaleReceipt sale={sale} st={st} />;
-    return (
-      <Modal title={`تمت العملية — ${sale.no}`} onClose={() => close()} footer={<>
-        <ReceiptActions node={node} name={`invoice-${sale.no}`} width={st.receiptWidth} />
-        <button className="btn primary" onClick={() => close()}>بيع جديد ↵</button></>}>
-        {sale.change > 0 && <div className="change-banner">الباقي للعميل <b className="num">{sar(sale.change)}</b></div>}
-        <div className="receipt-wrap">{node}</div>
-      </Modal>
-    );
-  });
 
   const cats = ['★', '*', ...st.categories];
   return (
@@ -178,21 +181,7 @@ export function Sell() {
         <div className="chips scroll" role="tablist">
           {cats.map((c) => <button key={c} role="tab" aria-selected={cat === c && !dq} className={'chip' + (cat === c && !dq ? ' on' : '')} onClick={() => { setCat(c); setQ(''); }}>{c === '★' ? (hasFav ? 'المفضلة' : 'الكل') : c === '*' ? 'كل الأصناف' : c}</button>)}
         </div>
-        <div className="grid">
-          {shown.map((p) => {
-            const stock = s.stock(p.id); const low = p.minStock !== undefined && stock <= p.minStock;
-            return (
-              <button key={p.id} className={'tile' + (p.unit === 'kg' ? ' kg' : '')} onClick={() => tapProduct(p)}>
-                <span className="t-name">{p.name}</span>
-                <span className="t-price num">{fmt(p.price)}<small>{p.unit === 'kg' ? ' / كغ' : ''}</small></span>
-                <span className="t-meta">
-                  <span className={'t-stock' + (stock <= 0 ? ' out' : low ? ' low' : '')}>{stock <= 0 ? 'نفد · ' : ''}{fmtQty(stock, p.unit)}</span>
-                </span>
-              </button>
-            );
-          })}
-          {!shown.length && <div className="empty">{products.length ? 'لا توجد نتائج' : 'لا توجد منتجات بعد — أضفها من شاشة المخزون أو استوردها من Excel.'}</div>}
-        </div>
+        <ProductGrid shown={shown} any={products.length > 0} v={v} onTap={tapProduct} />
       </section>
 
       <button className="cart-bar" onClick={() => setSheet(true)} disabled={!count}>
@@ -242,6 +231,57 @@ export function Sell() {
         </div>
       </aside>
     </div>
+  );
+}
+
+/** Product tiles. Redrawn only when the list or stock changes, not on every keystroke or scan. */
+const ProductGrid = memo(function ProductGrid({ shown, any, onTap }: { shown: Product[]; any: boolean; v: number; onTap: (p: Product) => void }) {
+  const s = useContext(StoreCtx);
+  return (
+    <div className="grid">
+      {shown.map((p) => {
+        const stock = s.stock(p.id); const low = p.minStock !== undefined && stock <= p.minStock;
+        return (
+          <button key={p.id} className={'tile' + (p.unit === 'kg' ? ' kg' : '')} onClick={() => onTap(p)}>
+            <span className="t-name">{p.name}</span>
+            <span className="t-price num">{fmt(p.price)}<small>{p.unit === 'kg' ? ' / كغ' : ''}</small></span>
+            <span className="t-meta">
+              <span className={'t-stock' + (stock <= 0 ? ' out' : low ? ' low' : '')}>{stock <= 0 ? 'نفد · ' : ''}{fmtQty(stock, p.unit)}</span>
+            </span>
+          </button>
+        );
+      })}
+      {!shown.length && <div className="empty">{any ? 'لا توجد نتائج' : 'لا توجد منتجات بعد — أضفها من شاشة المخزون أو استوردها من Excel.'}</div>}
+    </div>
+  );
+});
+
+/** Sale done: change to give, receipt, print. Enter or the next scan starts a new sale. */
+function DoneDlg({ sale, close }: { sale: Sale; close: (next?: string) => void }) {
+  const s = useContext(StoreCtx); const st = s.settings;
+  const box = useRef<HTMLDivElement>(null);
+  const node = <SaleReceipt sale={sale} st={st} />;
+  useEffect(() => {
+    let buf = ''; let last = 0;
+    const h = (e: KeyboardEvent) => {
+      const overlays = document.querySelectorAll('.overlay');
+      if (overlays[overlays.length - 1] !== box.current?.closest('.overlay')) return;
+      const now = performance.now(); if (now - last > 80) buf = ''; last = now;
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); close(buf.length >= 4 ? buf : undefined); buf = ''; return; }
+      if (e.key.length === 1) buf += e.key;
+    };
+    window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
+  }, [close]);
+  return (
+    <Modal title={`تمت العملية — ${sale.no}`} onClose={() => close()} footer={<>
+      <ReceiptActions node={node} name={`invoice-${sale.no}`} width={st.receiptWidth} secondary={getPref('auto') && printerConnected()} />
+      <button className="btn primary" onClick={() => close()}>بيع جديد ↵</button></>}>
+      <div ref={box}>
+        {sale.change > 0 && <div className="change-banner">الباقي للعميل <b className="num">{sar(sale.change)}</b></div>}
+        <p className="hint center">امسح صنف العميل التالي مباشرة لبدء فاتورة جديدة</p>
+        <div className="receipt-wrap">{node}</div>
+      </div>
+    </Modal>
   );
 }
 
@@ -322,29 +362,35 @@ function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null
   const cashApplied = Math.min(isNaN(tendered) ? 0 : tendered, remaining);
   const due = remaining - cashApplied;
   const change = (isNaN(tendered) ? 0 : tendered) - cashApplied;
+  // change of 500 riyals or more means a wrong number (or a barcode scanned into the field), never real cash
+  const tooMuch = change >= 50_000;
   const ref = useAutoFocus<HTMLInputElement>();
 
   const addCard = async (m: PayMethod) => {
-    const p = await openDialog<Payment | null>((c) => <CardDlg method={m} max={remaining} close={c} />);
-    if (p) setCards([...cards, p]);
+    const p = await openDialog<Payment | null>((c) => <CardDlg method={m} def={due > 0 ? due : remaining} max={remaining} close={c} />);
+    if (!p) return;
+    const next = [...cards, p]; setCards(next);
+    // the card pays the whole bill: nothing left to enter, finish straight away
+    if (!cash.trim() && next.reduce((a, x) => a + x.amount, 0) === total) finish(next, 0, 0);
   };
-  const finish = async () => {
+  const finish = async (cs = cards, cashAmt = cashApplied, tend = tendered) => {
+    if (busy) return;
     setBusy(true);
-    const pays: Payment[] = [...cards]; if (cashApplied) pays.push({ method: 'cash', amount: cashApplied });
-    const sale = await attempt(() => onPay(pays, tendered));
+    const pays: Payment[] = [...cs]; if (cashAmt) pays.push({ method: 'cash', amount: cashAmt });
+    const sale = await attempt(() => onPay(pays, tend));
     setBusy(false);
     if (sale) close(sale);
   };
   return (
-    <Modal title="الدفع" onClose={() => close(null)} footer={<button className="btn pay xl block" disabled={due > 0 || busy} onClick={finish}>{due > 0 ? `المتبقي ${sar(due)}` : 'إتمام البيع ✓'}</button>}>
+    <Modal title="الدفع" onClose={() => close(null)} footer={<button className="btn pay xl block" disabled={due > 0 || busy || tooMuch} onClick={() => finish()}>{due > 0 ? `المتبقي ${sar(due)}` : 'إتمام البيع ✓'}</button>}>
       <section className="pay-sec">
         <h3><Banknote className="ic" aria-hidden />المبلغ المطلوب</h3>
         <div className="pay-total"><span>الإجمالي</span><b className="num">{sar(total)}</b></div>
         <button className="btn ghost block" disabled={remaining === 0} onClick={() => setCash(fmt(remaining).replace(/,/g, ''))}>المبلغ كاملاً</button>
         <Field label="المبلغ المستلم">
-          <input ref={ref} className="big-input num" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && due === 0) finish(); }} placeholder={remaining ? fmt(remaining) : '0.00'} />
+          <input ref={ref} className="big-input num" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && due === 0 && !tooMuch) finish(); }} placeholder={remaining ? fmt(remaining) : '0.00'} />
         </Field>
-        {change > 0 && <div className="change-banner">الباقي <b className="num">{sar(change)}</b></div>}
+        {tooMuch ? <p className="err">المبلغ المستلم غير منطقي — تأكد من الرقم</p> : change > 0 && <div className="change-banner">الباقي <b className="num">{sar(change)}</b></div>}
       </section>
       <section className="pay-sec">
         <h3><CreditCard className="ic" aria-hidden />نوع الدفع بالبطاقة</h3>
@@ -355,8 +401,8 @@ function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null
     </Modal>
   );
 }
-function CardDlg({ method, max, close }: { method: PayMethod; max: number; close: (p: Payment | null) => void }) {
-  const [amt, setAmt] = useState(fmt(max).replace(/,/g, ''));
+function CardDlg({ method, def, max, close }: { method: PayMethod; def: number; max: number; close: (p: Payment | null) => void }) {
+  const [amt, setAmt] = useState(fmt(def).replace(/,/g, ''));
   const [appr, setAppr] = useState('');
   const ref = useAutoFocus<HTMLInputElement>();
   const a = toH(amt);
@@ -365,7 +411,7 @@ function CardDlg({ method, max, close }: { method: PayMethod; max: number; close
     <Modal title={`دفع ${METHOD_LABEL[method]}`} onClose={() => close(null)} footer={<button className="btn primary block" disabled={!ok} onClick={() => close({ method, amount: a, approval: appr.trim() })}>تأكيد الموافقة من الجهاز</button>}>
       <p className="muted">أدخل المبلغ في جهاز الدفع، وبعد ظهور «مقبولة» اكتب رقم الموافقة المطبوع على إيصال الجهاز.</p>
       <Field label="المبلغ"><input className="num" inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value)} /></Field>
-      <Field label="رقم الموافقة (Approval code)"><input ref={ref} className="num" dir="ltr" value={appr} onChange={(e) => setAppr(normDigits(e.target.value).replace(/\s/g, ''))} maxLength={12} /></Field>
+      <Field label="رقم الموافقة (Approval code)"><input ref={ref} className="num" dir="ltr" value={appr} onChange={(e) => setAppr(normDigits(e.target.value).replace(/\s/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter' && ok) close({ method, amount: a, approval: appr.trim() }); }} maxLength={12} /></Field>
     </Modal>
   );
 }

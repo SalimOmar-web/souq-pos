@@ -24,20 +24,22 @@ export class PosStore {
   user: User | null = null;
   private v = 0;
   private listeners = new Set<() => void>();
-  private stockCache: { v: number; map: Map<string, number> } | null = null;
+  /** stock on hand, kept up to date incrementally: sales, refunds and movements are append-only */
+  private stockState: { arrs: unknown[]; n: number[]; map: Map<string, number> } | null = null;
 
   constructor(public repo: Repo, public device: string, public now: () => number = Date.now) {}
 
   async init() {
     this.data = await this.repo.start(() => this.bump());
-    this.purgePhotos().catch(() => {});
+    // housekeeping after start-up so it never delays opening the till
+    setTimeout(() => this.purgePhotos().catch(() => {}), this.repo.purgeOlder ? 20_000 : 0);
     return this;
   }
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   getVersion = () => this.v;
   bump() {
     if (this.repo.snapshot) this.data = this.repo.snapshot();
-    this.v++; this.stockCache = null;
+    this.v++;
     this.listeners.forEach((f) => f());
   }
 
@@ -51,12 +53,26 @@ export class PosStore {
     }
     // on-device: commit the whole business action in one durable transaction first, then show it
     await this.repo.putMany(items);
+    this.applyLocal(items);
+    this.bump();
+  }
+  private applyLocal(items: [Coll, { id: string }][]) {
+    const index = new Map<Coll, Map<string, number>>();
     for (const [c, r] of items) {
       const arr = this.data[c] as { id: string }[];
-      const i = arr.findIndex((x) => x.id === r.id);
-      if (i >= 0) arr[i] = r; else arr.push(r);
+      let i: number;
+      if (items.length > 20) { // bulk (restore, import): index once instead of searching per record
+        let ix = index.get(c); if (!ix) { ix = new Map(arr.map((x, k) => [x.id, k])); index.set(c, ix); }
+        i = ix.get(r.id) ?? -1; if (i < 0) ix.set(r.id, arr.length);
+      } else i = arr.findIndex((x) => x.id === r.id);
+      if (i >= 0) { arr[i] = r; if (c === 'sales' || c === 'refunds' || c === 'movements') this.stockState = null; } else arr.push(r);
     }
-    this.bump();
+  }
+  /** Saves records that change nothing on screen (the scan log) without redrawing the till. */
+  private writeQuiet(items: [Coll, { id: string }][]) {
+    if (this.repo.snapshot) return this.repo.putMany(items);
+    this.applyLocal(items);
+    return this.repo.putMany(items);
   }
 
   // ---------- lookups ----------
@@ -68,13 +84,15 @@ export class PosStore {
   get activeProducts() { return this.data.products.filter((p) => p.active); }
 
   stockMap(): Map<string, number> {
-    if (this.stockCache && this.stockCache.v === this.v) return this.stockCache.map;
-    const m = new Map<string, number>();
+    const d = this.data; const arrs = [d.movements, d.sales, d.refunds];
+    let st = this.stockState;
+    if (!st || st.arrs.some((a, i) => a !== arrs[i] || st!.n[i] > arrs[i].length)) st = this.stockState = { arrs, n: [0, 0, 0], map: new Map() };
+    const m = st.map;
     const add = (pid: string, q: number) => m.set(pid, (m.get(pid) || 0) + q);
-    for (const mv of this.data.movements) add(mv.pid, mv.qty);
-    for (const s of this.data.sales) for (const l of s.lines) add(l.pid, -l.qty);
-    for (const r of this.data.refunds) for (const l of r.lines) if (l.restock) add(l.pid, l.qty);
-    this.stockCache = { v: this.v, map: m };
+    for (let i = st.n[0]; i < d.movements.length; i++) add(d.movements[i].pid, d.movements[i].qty);
+    for (let i = st.n[1]; i < d.sales.length; i++) for (const l of d.sales[i].lines) add(l.pid, -l.qty);
+    for (let i = st.n[2]; i < d.refunds.length; i++) for (const l of d.refunds[i].lines) if (l.restock) add(l.pid, l.qty);
+    st.n = [d.movements.length, d.sales.length, d.refunds.length];
     return m;
   }
   stock(pid: string) { return this.stockMap().get(pid) || 0; }
@@ -329,7 +347,7 @@ export class PosStore {
   async recordScan(code: string, flow: ScanEvent['flow'], pid?: string, cart?: string) {
     const u = this.user; if (!u) return;
     const e: ScanEvent = { id: uid(), ts: this.now(), device: this.device, userId: u.id, flow, code, pid, cart };
-    this.write([['scans', e]]).catch(() => {});
+    this.writeQuiet([['scans', e]]).catch(() => {});
   }
 
   // ---------- stock ----------
@@ -438,11 +456,26 @@ export class PosStore {
     const v: Punch = { id: uid(), kind: 'void', userId: t.userId, userName: t.userName, ts, bizDate: riyadhDate(ts), device: this.device, method: 'manual', target: t.id, by: me.name, reason, createdAt: ts };
     await this.write([['attendance', v]]);
   }
-  photo(id?: string) { return id ? this.data.photos.find((p) => p.id === id) : undefined; }
+  photo(id?: string) { return id ? this.data.photos.find((p) => p.id === id) || this.photoCache.get(id) : undefined; }
+  private photoCache = new Map<string, PunchPhoto>();
+  /** reads a photo that is kept on disk only (on-device storage loads photos on demand) */
+  async loadPhoto(id?: string): Promise<PunchPhoto | undefined> {
+    if (!id) return undefined;
+    const have = this.photo(id); if (have || !this.repo.get) return have;
+    const p = await this.repo.get('photos', id).catch(() => undefined);
+    if (p) this.photoCache.set(id, p);
+    return p;
+  }
   /** Deletes attendance photos older than the retention period (default 60 days). */
   async purgePhotos() {
     const days = this.settings.attendance.photoDays || 60;
     const cutoff = this.now() - days * 86400_000;
+    if (this.repo.purgeOlder && this.repo.lazy?.includes('photos')) {
+      const n = await this.repo.purgeOlder('photos', cutoff);
+      this.data.photos = this.data.photos.filter((p) => p.ts >= cutoff);
+      for (const [k, p] of this.photoCache) if (p.ts < cutoff) this.photoCache.delete(k);
+      return n;
+    }
     const old = this.data.photos.filter((p) => p.ts < cutoff);
     if (!old.length) return 0;
     for (const p of old) await this.repo.remove('photos', p.id);

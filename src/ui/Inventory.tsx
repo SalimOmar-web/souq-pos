@@ -104,7 +104,7 @@ function ProductDlg({ s, p, barcode, close }: { s: PosStore; p?: Product; barcod
         <Field label="الاسم بالعربي"><input value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus /></Field>
         <Field label="الاسم بالإنجليزي (اختياري)"><input dir="ltr" value={f.nameEn} onChange={(e) => set('nameEn', e.target.value)} /></Field>
         <Field label="الفئة"><select value={f.category} onChange={(e) => set('category', e.target.value)}>{Array.from(new Set([...st.categories, f.category])).map((c) => <option key={c}>{c}</option>)}</select></Field>
-        <Field label="طريقة البيع"><div className="seg"><button className={f.unit === 'kg' ? 'on' : ''} onClick={() => set('unit', 'kg')}>بالوزن (كغ)</button><button className={f.unit === 'pc' ? 'on' : ''} onClick={() => set('unit', 'pc')}>بالحبة</button></div></Field>
+        <Field group label="طريقة البيع"><div className="seg"><button className={f.unit === 'kg' ? 'on' : ''} onClick={() => set('unit', 'kg')}>بالوزن (كغ)</button><button className={f.unit === 'pc' ? 'on' : ''} onClick={() => set('unit', 'pc')}>بالحبة</button></div></Field>
         <Field label={f.unit === 'kg' ? 'سعر الكيلو شامل الضريبة' : 'السعر شامل الضريبة'}><input className="num" inputMode="decimal" value={f.price} onChange={(e) => set('price', e.target.value)} /></Field>
         <Field label={f.unit === 'kg' ? 'تكلفة الكيلو (بدون ضريبة)' : 'التكلفة (بدون ضريبة)'} hint="تتحدث تلقائياً بالمتوسط المرجح عند الاستلام"><input className="num" inputMode="decimal" value={f.cost} onChange={(e) => set('cost', e.target.value)} /></Field>
         <Field label="الباركود (سطر لكل باركود)"><div className="row gap"><textarea dir="ltr" className="num" rows={2} value={f.barcodes} onChange={(e) => set('barcodes', e.target.value)} />

@@ -11,7 +11,7 @@ import { toast } from './kit';
 import { Download, Printer } from 'lucide-react';
 import { escposRaster } from '../devices/escpos';
 import { rasterizeElement } from '../devices/rasterize';
-import { printerConnected, sendToPrinter } from '../devices/usbPrinter';
+import { pairPrinter, printerConnected, sendToPrinter, usbPrintingSupported } from '../devices/usbPrinter';
 
 export function QrSvg({ text, size = 132 }: { text: string; size?: number }) {
   const q = qrcode(0, 'M'); q.addData(text, 'Byte'); q.make();
@@ -100,18 +100,29 @@ function pageSize() {
 }
 const renderJob = (job: PrintJob) => new Promise<void>((res) => { onRendered = res; setJob!(job); });
 
+// jobs run one after another, so a reprint tapped during auto-print never mixes two receipts
+let queue: Promise<unknown> = Promise.resolve();
+
 /** Prints on the paired USB receipt printer when there is one, otherwise through the system print dialog. */
-export async function printNode(node: React.ReactNode, width: 58 | 80 | 'a4' = 80) {
+export function printNode(node: React.ReactNode, width: 58 | 80 | 'a4' = 80): Promise<void> {
+  const job = queue.then(() => printNow(node, width));
+  queue = job.catch(() => {});
+  return job;
+}
+
+async function printNow(node: React.ReactNode, width: 58 | 80 | 'a4') {
   if (!setJob) return;
   if (printerConnected() && width !== 'a4') {
     const dots = width === 58 ? 384 : 576; // printable dots at 203 dpi
     await renderJob({ node, dots });
+    // a printer out of paper or with the cover open holds the data until it is fixed; say so instead of waiting silently
+    const stall = setTimeout(() => toast('الطابعة لا تستجيب — تحقق من الورق وغطاء الطابعة، وستكمل الطباعة تلقائياً', true), 6000);
     try {
       const el = document.querySelector<HTMLElement>('#raster-area .receipt');
       if (!el) throw new Error('تعذّر تجهيز الإيصال للطباعة');
       const { bitmap } = await rasterizeElement(el, dots);
       await sendToPrinter(escposRaster(bitmap));
-    } finally { setJob(null); }
+    } finally { clearTimeout(stall); setJob(null); }
     return;
   }
   document.documentElement.dataset.paper = String(width);
@@ -143,10 +154,19 @@ export async function downloadReceipt(node: React.ReactElement, name: string) {
   await saveFile(name + '.html', html, 'text/html;charset=utf-8');
 }
 
-export function ReceiptActions({ node, name, width }: { node: React.ReactElement; name: string; width: 58 | 80 }) {
+/** Print button: on a tablet with USB printing it reconnects the printer first if needed (the tap allows Chrome to ask). */
+export async function printWithPairing(node: React.ReactNode, width: 58 | 80) {
+  try {
+    if (usbPrintingSupported() && !printerConnected()) await pairPrinter();
+    await printNode(node, width);
+    if (printerConnected()) toast('تمت الطباعة');
+  } catch (e: any) { toast(e?.message || 'تعذّرت الطباعة', true); }
+}
+
+export function ReceiptActions({ node, name, width, secondary }: { node: React.ReactElement; name: string; width: 58 | 80; secondary?: boolean }) {
   return (
     <>
-      {canPrint() && <button className="btn primary" onClick={() => printNode(node, width).then(() => { if (printerConnected()) toast('تمت الطباعة'); }, (e) => toast(e?.message || 'تعذّرت الطباعة', true))}><Printer className="ic" aria-hidden />طباعة</button>}
+      {canPrint() && <button className={'btn ' + (secondary ? 'ghost' : 'primary')} onClick={() => printWithPairing(node, width)}><Printer className="ic" aria-hidden />طباعة</button>}
       <button className="btn ghost" onClick={() => downloadReceipt(node, name).then(() => toast('تم الحفظ'), (e) => toast(e?.message || 'تعذّر الحفظ', true))}><Download className="ic" aria-hidden />حفظ نسخة</button>
     </>
   );
