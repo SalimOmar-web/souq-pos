@@ -43,15 +43,28 @@ export async function attempt<T>(fn: () => Promise<T> | T, ok?: string): Promise
 export function Modal({ title, onClose, children, wide, footer }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean; footer?: React.ReactNode }) {
   // the second tap of a quick double tap lands on the dimmed background; it must not close the window just opened
   const opened = useRef(performance.now());
+  const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
   }, [onClose]);
+  useEffect(() => {
+    // the tablet's on-screen keyboard shrinks the window to a few rows: keep the field being typed in visible
+    const el = body.current; if (!el) return;
+    let t: ReturnType<typeof setTimeout>;
+    const show = (target: EventTarget | null) => {
+      if (target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    };
+    const onFocus = (e: FocusEvent) => { clearTimeout(t); const x = e.target; t = setTimeout(() => show(x), 300); };
+    const onResize = () => { clearTimeout(t); t = setTimeout(() => show(document.activeElement), 150); };
+    el.addEventListener('focusin', onFocus); window.addEventListener('resize', onResize);
+    return () => { clearTimeout(t); el.removeEventListener('focusin', onFocus); window.removeEventListener('resize', onResize); };
+  }, []);
   return (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && performance.now() - opened.current > 450) onClose(); }}>
       <div className={'modal' + (wide ? ' wide' : '')} role="dialog" aria-label={title}>
         <header className="modal-h"><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="إغلاق"><X className="ic" aria-hidden /></button></header>
-        <div className="modal-b">{children}</div>
+        <div className="modal-b" ref={body}>{children}</div>
         {footer && <footer className="modal-f">{footer}</footer>}
       </div>
     </div>

@@ -382,3 +382,13 @@ button.printer-chip { font: inherit; font-size: 13px; font-weight: 700; cursor: 
   .ne-main .pay-sec { padding: 8px 10px } .pay-head { margin-bottom: 4px } .change-banner.row-banner { margin-top: 6px; padding: 4px 12px }
   .ne-main { gap: 6px } .pay-sec .quick .btn { min-height: 42px }
 }
+
+/* keyboard open (short window): give the form fields the room, shrink the chrome around them */
+@media (max-height: 560px) {
+  .modal { max-height: 100dvh; border-radius: 0 } .overlay { align-items: stretch }
+  .modal-h { padding: 4px 14px; border-radius: 0 } .modal-h h2 { font-size: 16px; margin: 0 }
+  .modal-b { padding: 8px 14px; overscroll-behavior: contain }
+  .modal-b .field { margin-bottom: 8px; gap: 3px } .modal-b .lbl { font-size: 13px }
+  .modal-b input:not([type=checkbox]), .modal-b select { min-height: 42px; padding: 6px 12px }
+  .modal-f { padding: 6px 14px calc(6px + env(safe-area-inset-bottom)); border-radius: 0 } .modal-f > .btn { min-height: 42px }
+}
