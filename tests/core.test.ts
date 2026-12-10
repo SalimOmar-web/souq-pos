@@ -3,7 +3,7 @@ import { allocate, computeTotals, vatFromGross, lineAmount } from '../src/core/m
 import { decodeTlv, phase1Qr, validVatNo } from '../src/core/zatca';
 import { MemoryRepo } from '../src/core/repo';
 import { PosStore, newCart } from '../src/core/store';
-import { buildReport } from '../src/core/reports';
+import { buildReport, buildSegments } from '../src/core/reports';
 import type { Product } from '../src/core/types';
 
 describe('money', () => {
@@ -101,5 +101,26 @@ describe('sell by amount', () => {
     const c = newCart(); c.lines.push({ key: 'a', pid: 'h', qty: 95, disc: 0, amount: 2000 });
     const sale = await s.completeSale(c, [{ method: 'cash', amount: 2000 }], 2000);
     expect(sale.total).toBe(2000); expect(sale.lines[0].qty).toBe(95); expect(sale.vat).toBe(261);
+  });
+});
+
+describe('customer segments', () => {
+  it('stores the cashier tag on the sale and reports who buys what', async () => {
+    let t = Date.UTC(2026, 10, 30, 6, 0, 0);
+    const s = await new PosStore(new MemoryRepo(), 'A', () => (t += 1000)).init();
+    await s.setup({ storeName: 'متجر الاختبار', vatNo: '310122393500003', vatRegistered: true }, { name: 'المالك', pin: '1234' });
+    await s.saveProduct({ id: 'p1', name: 'لوز', category: 'مكسرات', unit: 'pc', price: 1150, cost: 600, barcodes: ['1'], vat: 'S', active: true, updatedAt: 0 }, 20000);
+    await s.openShift(20000);
+    const sell = (profile?: { seg?: 'sm' | 'sf' | 'nm' | 'nf'; age?: 'y' | 'a' | 's' }) => {
+      const c = newCart(); c.lines.push({ key: 'k' + Math.random(), pid: 'p1', qty: 1000, disc: 0 });
+      return s.completeSale(c, [{ method: 'cash', amount: 1150 }], 1150, undefined, profile);
+    };
+    const a = await sell({ seg: 'sf', age: 'a' }); await sell({ seg: 'sf' }); await sell({ seg: 'nm' }); await sell({}); await sell();
+    expect(a.seg).toBe('sf'); expect(a.age).toBe('a');
+    const day = a.bizDate; const r = buildSegments(s.data, day, day);
+    expect(r.total).toBe(5); expect(r.tagged).toBe(3); expect(r.rate).toBeCloseTo(0.6);
+    expect(r.rows.find((x) => x.key === 'sf')!.invoices).toBe(2);
+    expect(r.rows.find((x) => x.key === 'none')!.invoices).toBe(2);
+    expect(r.matrix[0].cells.sf).toBe(2000); expect(r.matrix[0].cells.nm).toBe(1000);
   });
 });

@@ -17,12 +17,17 @@ export interface SaleLine {
   pid: string; name: string; unit: Unit; vat: VatCat; price: number; qty: number;
   disc: number; gross: number; vatAmt: number; cost: number; // cost = total cost of the line (halalas)
 }
+/** sm/sf = Saudi male/female, nm/nf = non-Saudi male/female */
+export type Seg = 'sm' | 'sf' | 'nm' | 'nf';
+export type AgeBand = 'y' | 'a' | 's';
 export interface Payment { method: PayMethod; amount: number; ref?: string; approval?: string }
 export interface Sale {
   id: string; no: string; device: string; ts: number; bizDate: string; shiftId: string;
   userId: string; userName: string; lines: SaleLine[]; subtotal: number; orderDisc: number;
   total: number; vat: number; net: number; payments: Payment[]; tendered: number; change: number;
   taxInvoice: boolean; qr?: string; demo?: boolean; customer?: { name?: string; vatNo?: string };
+  /** cashier's one-tap estimate of the customer, for sales analysis (absent = skipped) */
+  seg?: Seg; age?: AgeBand;
 }
 export interface RefundLine { idx: number; pid: string; name: string; unit: Unit; qty: number; gross: number; vatAmt: number; cost: number; restock: boolean }
 export interface Refund {

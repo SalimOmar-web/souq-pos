@@ -2,7 +2,7 @@ import { computeTotals, lineAmount, roundHalfUp, refundShare, weightedAvg, vatFr
 import type { Repo } from './repo';
 import type {
   CashMove, Coll, DataSet, Movement, MoveType, PayMethod, Payment, Product, Purchase, Punch, PunchPhoto, Refund, RefundLine,
-  Role, Sale, ScanEvent, Settings, Shift, User,
+  AgeBand, Role, Sale, ScanEvent, Seg, Settings, Shift, User,
 } from './types';
 import { defaultAttendance, defaultSettings } from './types';
 import { nextKind } from './attendance';
@@ -264,7 +264,7 @@ export class PosStore {
     return { pct: list ? (disc * 100) / list : 0, disc, priceOverride };
   }
 
-  async completeSale(cart: Cart, payments: Payment[], tendered: number, approvedBy?: User): Promise<Sale> {
+  async completeSale(cart: Cart, payments: Payment[], tendered: number, approvedBy?: User, profile?: { seg?: Seg; age?: AgeBand }): Promise<Sale> {
     const u = this.me(); const st = this.settings; const sh = this.currentShift();
     if (!sh) throw new PosError('افتح الوردية أولاً');
     if (!cart.lines.length) throw new PosError('السلة فارغة');
@@ -289,7 +289,7 @@ export class PosStore {
       })),
       subtotal: t.subtotal, orderDisc: t.orderDisc, total: t.total, vat: t.vat, net: t.net,
       payments: pays, tendered: tend, change: tend - cash, taxInvoice, demo: st.demo || undefined,
-      customer: cart.customer,
+      customer: cart.customer, seg: profile?.seg, age: profile?.age,
     };
     if (taxInvoice) sale.qr = phase1Qr({ seller: st.storeName, vatNo: st.vatNo, isoTime: isoUtc(ts), total: sale.total, vat: sale.vat });
     await this.write([['sales', sale]]);

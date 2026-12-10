@@ -392,3 +392,9 @@ button.printer-chip { font: inherit; font-size: 13px; font-weight: 700; cursor: 
   .modal-b input:not([type=checkbox]), .modal-b select { min-height: 42px; padding: 6px 12px }
   .modal-f { padding: 6px 14px calc(6px + env(safe-area-inset-bottom)); border-radius: 0 } .modal-f > .btn { min-height: 42px }
 }
+
+.seg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 6px }
+.seg-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 96px; border: 1.5px solid var(--line-strong); border-radius: var(--r-md, 14px); background: var(--surface); cursor: pointer }
+.seg-btn b { font-size: 22px } .seg-btn span { font-size: 16px; color: var(--muted) }
+.seg-btn:active { background: var(--primary-soft); border-color: var(--primary) }
+@media (max-height: 560px) { .seg-btn { min-height: 64px } .seg-btn b { font-size: 18px } }

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { fmt, fmtQty, sar } from '../core/money';
-import { buildReport, METHOD_LABEL } from '../core/reports';
+import { AGE_LABEL, SEG_KEYS, SEG_LABEL, buildReport, buildSegments, METHOD_LABEL } from '../core/reports';
 import type { PosStore } from '../core/store';
 import { addDays, csv, fmtTime, riyadhDate } from '../core/util';
 import { canSaveFiles, saveFile } from '../platform';
@@ -16,6 +16,7 @@ export function ReportsScreen() {
   const [from, to] = preset === 'today' ? [today, today] : preset === 'yesterday' ? [addDays(today, -1), addDays(today, -1)]
     : preset === '7' ? [addDays(today, -6), today] : preset === 'month' ? [today.slice(0, 8) + '01', today] : [cf, ct];
   const r = useMemo(() => buildReport(s.data, from, to, (pid) => s.product(pid)?.category || ''), [s.getVersion(), from, to]);
+  const sg = useMemo(() => buildSegments(s.data, from, to), [s.getVersion(), from, to]);
   const maxHour = Math.max(1, ...r.byHour);
   const hours = r.byHour.map((v, h) => ({ h, v })).filter((x) => x.v !== 0 || (x.h >= 8 && x.h <= 23));
   const unknown = useMemo(() => {
@@ -66,6 +67,20 @@ export function ReportsScreen() {
         </tbody></table>{!r.byProduct.length && <p className="muted">لا مبيعات في الفترة</p>}</div>
       </section>
 
+      <section className="card"><h2 className="sec">من هم عملاؤنا؟ (تقدير الكاشير)</h2>
+        <p className="muted small">{sg.total ? `${sg.tagged} من ${sg.total} فاتورة محددة الشريحة (${(sg.rate * 100).toFixed(0)}%)${sg.rate < 0.85 ? ' — نسبة التخطي مرتفعة، الأرقام تقريبية' : ''}` : 'لا مبيعات في الفترة'}</p>
+        <div className="table-wrap"><table className="tbl stack"><thead><tr><th>الشريحة</th><th>الفواتير</th><th>صافي المبيعات</th><th>متوسط الفاتورة</th><th>أكثر الأصناف</th></tr></thead><tbody>
+          {sg.rows.filter((x) => x.invoices).map((x) => <tr key={x.key}><td>{SEG_LABEL[x.key]}</td><td className="num">{x.invoices}</td><td className="num">{fmt(x.net)}</td><td className="num">{fmt(x.avg)}</td><td>{x.top.slice(0, 3).map((t) => t.name).join('، ')}</td></tr>)}
+        </tbody></table></div>
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>الفئة العمرية</th><th>الفواتير</th><th>صافي المبيعات</th></tr></thead><tbody>
+          {sg.ages.filter((x) => x.invoices).map((x) => <tr key={x.key}><td>{AGE_LABEL[x.key]}</td><td className="num">{x.invoices}</td><td className="num">{fmt(x.net)}</td></tr>)}
+        </tbody></table></div>
+        <h2 className="sec">الصنف × الشريحة (صافي المبيعات)</h2>
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>الصنف</th>{SEG_KEYS.map((k) => <th key={k}>{SEG_LABEL[k]}</th>)}<th>{SEG_LABEL.none}</th></tr></thead><tbody>
+          {sg.matrix.map((p) => <tr key={p.name}><td>{p.name}</td>{[...SEG_KEYS, 'none' as const].map((k) => <td key={k} className="num">{p.cells[k] ? fmt(p.cells[k]) : ''}</td>)}</tr>)}
+        </tbody></table></div>
+      </section>
+
       <div className="two">
         <section className="card"><h2 className="sec">نواقص المخزون ({low.length})</h2>
           {low.slice(0, 30).map((p) => <div key={p.id} className="t-row"><span>{p.name}</span><span className="num neg">{fmtQty(s.stock(p.id), p.unit)} / {fmtQty(p.minStock!, p.unit)}</span></div>)}
@@ -107,17 +122,17 @@ export function ReportsScreen() {
 
 const inR = (from: string, to: string) => (x: { bizDate: string }) => x.bizDate >= from && x.bizDate <= to;
 function exportInvoices(s: PosStore, from: string, to: string) {
-  const rows: (string | number)[][] = [['النوع', 'الرقم', 'المرجع', 'التاريخ', 'يوم العمل', 'الجهاز', 'الكاشير', 'قبل الضريبة', 'الضريبة', 'الإجمالي', 'نقداً', 'شبكة', 'أرقام الموافقة']];
+  const rows: (string | number)[][] = [['النوع', 'الرقم', 'المرجع', 'التاريخ', 'يوم العمل', 'الجهاز', 'الكاشير', 'قبل الضريبة', 'الضريبة', 'الإجمالي', 'نقداً', 'شبكة', 'أرقام الموافقة', 'الشريحة', 'الفئة العمرية']];
   for (const x of s.data.sales.filter(inR(from, to))) {
     const cash = x.payments.filter((p) => p.method === 'cash').reduce((a, p) => a + p.amount, 0);
-    rows.push(['فاتورة', x.no, '', fmtTime(x.ts), x.bizDate, x.device, x.userName, fmt(x.net), fmt(x.vat), fmt(x.total), fmt(cash), fmt(x.total - cash), x.payments.map((p) => p.approval).filter(Boolean).join(' ')]);
+    rows.push(['فاتورة', x.no, '', fmtTime(x.ts), x.bizDate, x.device, x.userName, fmt(x.net), fmt(x.vat), fmt(x.total), fmt(cash), fmt(x.total - cash), x.payments.map((p) => p.approval).filter(Boolean).join(' '), SEG_LABEL[x.seg || 'none'], AGE_LABEL[x.age || 'none']]);
   }
-  for (const x of s.data.refunds.filter(inR(from, to))) rows.push(['مرتجع', x.no, x.saleNo, fmtTime(x.ts), x.bizDate, x.device, x.userName, '-' + fmt(x.net), '-' + fmt(x.vat), '-' + fmt(x.total), x.method === 'cash' ? '-' + fmt(x.total) : '0', x.method === 'card' ? '-' + fmt(x.total) : '0', '']);
+  for (const x of s.data.refunds.filter(inR(from, to))) rows.push(['مرتجع', x.no, x.saleNo, fmtTime(x.ts), x.bizDate, x.device, x.userName, '-' + fmt(x.net), '-' + fmt(x.vat), '-' + fmt(x.total), x.method === 'cash' ? '-' + fmt(x.total) : '0', x.method === 'card' ? '-' + fmt(x.total) : '0', '', '', '']);
   return attempt(() => saveFile(`invoices-${from}-${to}.csv`, csv(rows), 'text/csv'), 'تم التصدير');
 }
 function exportLines(s: PosStore, from: string, to: string) {
-  const rows: (string | number)[][] = [['الفاتورة', 'التاريخ', 'الصنف', 'الوحدة', 'الكمية', 'السعر', 'الخصم', 'الإجمالي', 'الضريبة', 'التكلفة', 'الفئة الضريبية']];
-  for (const x of s.data.sales.filter(inR(from, to))) for (const l of x.lines) rows.push([x.no, fmtTime(x.ts), l.name, l.unit === 'kg' ? 'كغ' : 'حبة', l.qty / 1000, fmt(l.price), fmt(l.disc), fmt(l.gross), fmt(l.vatAmt), fmt(l.cost), l.vat]);
+  const rows: (string | number)[][] = [['الفاتورة', 'التاريخ', 'الصنف', 'الوحدة', 'الكمية', 'السعر', 'الخصم', 'الإجمالي', 'الضريبة', 'التكلفة', 'الفئة الضريبية', 'الشريحة', 'الفئة العمرية']];
+  for (const x of s.data.sales.filter(inR(from, to))) for (const l of x.lines) rows.push([x.no, fmtTime(x.ts), l.name, l.unit === 'kg' ? 'كغ' : 'حبة', l.qty / 1000, fmt(l.price), fmt(l.disc), fmt(l.gross), fmt(l.vatAmt), fmt(l.cost), l.vat, SEG_LABEL[x.seg || 'none'], AGE_LABEL[x.age || 'none']]);
   return attempt(() => saveFile(`sale-lines-${from}-${to}.csv`, csv(rows), 'text/csv'), 'تم التصدير');
 }
 function exportMoves(s: PosStore, from: string, to: string) {

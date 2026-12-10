@@ -1,5 +1,5 @@
 import { lineAmount, roundHalfUp } from './money';
-import type { DataSet, PayMethod } from './types';
+import type { AgeBand, DataSet, PayMethod, Seg } from './types';
 import { riyadhHour } from './util';
 
 export interface Report {
@@ -126,3 +126,40 @@ export function buildReport(d: DataSet, from: string, to: string, productCat: (p
 export const METHOD_LABEL: Record<PayMethod | 'refund_card', string> = {
   cash: 'نقداً', mada: 'مدى', visa: 'فيزا', mc: 'ماستركارد', applepay: 'Apple Pay', other: 'بطاقة أخرى', refund_card: 'مرتجع بطاقة',
 };
+
+export const SEG_KEYS: Seg[] = ['sm', 'sf', 'nm', 'nf'];
+export const SEG_LABEL: Record<Seg | 'none', string> = { sm: 'سعودي ذكر', sf: 'سعودية أنثى', nm: 'غير سعودي ذكر', nf: 'غير سعودية أنثى', none: 'لم يُحدد' };
+export const AGE_LABEL: Record<AgeBand | 'none', string> = { y: 'شاب (أقل من 25)', a: 'بالغ (25–50)', s: 'كبير (50+)', none: 'لم يُحدد' };
+
+export interface SegReport {
+  total: number; tagged: number; rate: number; // share of invoices that carry a segment
+  rows: { key: Seg | 'none'; invoices: number; net: number; avg: number; top: { name: string; net: number }[] }[];
+  ages: { key: AgeBand | 'none'; invoices: number; net: number }[];
+  matrix: { name: string; unit: string; cells: Record<Seg | 'none', number>; net: number }[]; // net sales (halalas) per product per segment
+}
+/** who buys what: invoices, sales and product mix per customer segment (returns are not attributed to a segment) */
+export function buildSegments(d: DataSet, from: string, to: string): SegReport {
+  const sales = d.sales.filter((x) => x.bizDate >= from && x.bizDate <= to);
+  const keys: (Seg | 'none')[] = [...SEG_KEYS, 'none'];
+  const agg = new Map<Seg | 'none', { invoices: number; net: number; prod: Map<string, number> }>(keys.map((k) => [k, { invoices: 0, net: 0, prod: new Map() }]));
+  const ages = new Map<AgeBand | 'none', { invoices: number; net: number }>((['y', 'a', 's', 'none'] as const).map((k) => [k, { invoices: 0, net: 0 }]));
+  const prods = new Map<string, { name: string; unit: string; cells: Record<Seg | 'none', number>; net: number }>();
+  for (const s of sales) {
+    const k = s.seg || 'none'; const a = agg.get(k)!;
+    a.invoices++; a.net += s.net;
+    const g = ages.get(s.age || 'none')!; g.invoices++; g.net += s.net;
+    for (const l of s.lines) {
+      const n = l.gross - l.vatAmt;
+      a.prod.set(l.name, (a.prod.get(l.name) || 0) + n);
+      const p = prods.get(l.pid) || { name: l.name, unit: l.unit, cells: { sm: 0, sf: 0, nm: 0, nf: 0, none: 0 }, net: 0 };
+      p.cells[k] += n; p.net += n; prods.set(l.pid, p);
+    }
+  }
+  const tagged = sales.filter((x) => x.seg).length;
+  return {
+    total: sales.length, tagged, rate: sales.length ? tagged / sales.length : 0,
+    rows: keys.map((key) => { const a = agg.get(key)!; return { key, invoices: a.invoices, net: a.net, avg: a.invoices ? Math.round(a.net / a.invoices) : 0, top: Array.from(a.prod.entries()).map(([name, net]) => ({ name, net })).sort((x, y) => y.net - x.net).slice(0, 5) }; }),
+    ages: (['y', 'a', 's', 'none'] as const).map((key) => ({ key, ...ages.get(key)! })),
+    matrix: Array.from(prods.values()).sort((a, b) => b.net - a.net).slice(0, 20),
+  };
+}

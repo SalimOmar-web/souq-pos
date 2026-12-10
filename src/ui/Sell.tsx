@@ -3,9 +3,9 @@ import { Banknote, CreditCard, History, Minus, Pause, Plus, ScanBarcode, Search,
 import { fmt, fmtQty, lineAmount, roundHalfUp, sar, toH } from '../core/money';
 import { newCart, roleAtLeast } from '../core/store';
 import type { Cart, CartLine } from '../core/store';
-import type { PayMethod, Payment, Product, Sale } from '../core/types';
+import type { AgeBand, PayMethod, Payment, Product, Sale, Seg } from '../core/types';
 import { normAr, normDigits, uid } from '../core/util';
-import { METHOD_LABEL } from '../core/reports';
+import { AGE_LABEL, METHOD_LABEL } from '../core/reports';
 import { Field, Modal, NumDisplay, NumPad, StoreCtx, approve, attempt, confirmDlg, openDialog, toast, useAutoFocus, useDebounced, useStore } from './kit';
 import { ReceiptActions, SaleReceipt, printNode } from './Receipt';
 import { getPref, printerConnected, usbPrintingSupported } from '../devices/usbPrinter';
@@ -153,7 +153,10 @@ export function Sell() {
       const u = await approve(s, 'supervisor', `خصم ${d.pct.toFixed(1)}% يتجاوز الحد المسموح (${st.maxCashierDiscPct}%)`);
       if (!u) return; approver = u;
     }
-    const sale = await openDialog<Sale | null>((close) => <PayDlg total={priced.t.total} close={close} onPay={(pays, tendered) => s.completeSale(cart, pays, tendered, approver)} />);
+    // one tap on who the customer is (for sales analysis) before the payment window; closing it with X cancels the payment
+    const profile = await openDialog<{ seg?: Seg; age?: AgeBand } | null>((close) => <CustomerDlg close={close} />);
+    if (!profile) return;
+    const sale = await openDialog<Sale | null>((close) => <PayDlg total={priced.t.total} close={close} onPay={(pays, tendered) => s.completeSale(cart, pays, tendered, approver, profile)} />);
     if (!sale) return;
     setCart(newCart()); setSheet(false);
     if (getPref('auto')) {
@@ -359,6 +362,24 @@ function AmountDlg({ title, current, max, close }: { title: string; current: num
 /** card types offered at the till */
 const PAY_CARD_METHODS: PayMethod[] = ['mada', 'visa'];
 
+const SEG_BTN: { k: Seg; a: string; b: string }[] = [
+  { k: 'sm', a: 'سعودي', b: 'ذكر' }, { k: 'sf', a: 'سعودية', b: 'أنثى' },
+  { k: 'nm', a: 'غير سعودي', b: 'ذكر' }, { k: 'nf', a: 'غير سعودية', b: 'أنثى' },
+];
+/** cashier's quick estimate of the customer: one tap on a segment finishes; the age band is optional and is picked first */
+function CustomerDlg({ close }: { close: (v: { seg?: Seg; age?: AgeBand } | null) => void }) {
+  const [age, setAge] = useState<AgeBand | undefined>();
+  return (
+    <Modal title="من العميل؟" onClose={() => close(null)} footer={<button className="btn ghost block" onClick={() => close({ age })}>تخطي</button>}>
+      <Field group label="الفئة العمرية (اختياري)">
+        <div className="seg">{(['y', 'a', 's'] as AgeBand[]).map((k) => <button key={k} className={age === k ? 'on' : ''} onClick={() => setAge(age === k ? undefined : k)}>{AGE_LABEL[k]}</button>)}</div>
+      </Field>
+      <div className="seg-grid">
+        {SEG_BTN.map((x) => <button key={x.k} className="seg-btn" onClick={() => close({ seg: x.k, age })}><b>{x.a}</b><span>{x.b}</span></button>)}
+      </div>
+    </Modal>
+  );
+}
 function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null) => void; onPay: (p: Payment[], tendered: number) => Promise<Sale> }) {
   const [cards, setCards] = useState<Payment[]>([]);
   const [cash, setCash] = useState('');
