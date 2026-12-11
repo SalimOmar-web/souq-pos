@@ -5,9 +5,9 @@ import type { PosStore } from '../core/store';
 import type { Product, Purchase, Unit } from '../core/types';
 import { csv, fmtTime, normAr, normDigits, uid } from '../core/util';
 import { saveFile } from '../platform';
-import { Empty, Field, Modal, Stat, attempt, openDialog, toast, useStore } from './kit';
+import { Empty, Field, Modal, Stat, attempt, confirmDlg, openDialog, toast, useStore } from './kit';
 import { scanBarcode } from './Scanner';
-import { ScanBarcode, X } from 'lucide-react';
+import { Package, ScanBarcode, Scale, X } from 'lucide-react';
 
 const VAT_LABEL: Record<VatCat, string> = { S: 'خاضع 15%', Z: 'نسبة صفرية', E: 'معفى', O: 'خارج النطاق' };
 const MOVE_LABEL: Record<string, string> = { opening: 'رصيد افتتاحي', purchase: 'استلام', count: 'جرد', adjust: 'تسوية', waste: 'تالف', sale: 'بيع', refund: 'مرتجع' };
@@ -53,9 +53,9 @@ export function InventoryScreen() {
             <tr key={p.id}>
               <td><button className="link strong" onClick={() => editProduct(s, p)}>{p.name}</button>{p.barcodes[0] && <small className="muted block num" dir="ltr">{p.barcodes[0]}</small>}</td>
               <td>{p.category}</td>
-              <td className="num">{fmt(p.price)}{p.unit === 'kg' ? '/كغ' : ''}</td>
+              <td className="num">{fmt(p.price)}{p.unit === 'kg' ? '/كغ' : '/عبوة'}</td>
               <td className="num">{fmt(p.cost)}</td>
-              <td className={'num ' + (st <= 0 ? 'neg' : isLow ? 'warn' : '')}>{fmtQty(st, p.unit)}</td>
+              <td className={'num ' + (st <= 0 ? 'neg' : isLow ? 'warn' : '')}>{fmtQty(st, p.unit)}{p.unit === 'pc' ? ' عبوة' : ''}</td>
               <td className="actions">
                 <button className="link" onClick={() => openDialog<void>((c) => <CountDlg p={p} close={c} />)}>جرد</button>
                 <button className="link" onClick={() => openDialog<void>((c) => <WasteDlg p={p} close={c} />)}>تالف</button>
@@ -93,7 +93,15 @@ function ProductDlg({ s, p, barcode, close }: { s: PosStore; p?: Product; barcod
       sku: f.sku.trim() || undefined, plu: f.plu.trim() || undefined, vat: f.vat, minStock: min, fav: f.fav,
       active: archive === undefined ? p?.active ?? true : !archive, updatedAt: Date.now(),
     };
-    const opening = !p && f.opening ? Math.round(Number(normDigits(f.opening)) * 1000) : 0;
+    const openN = f.opening ? Number(normDigits(f.opening)) : 0;
+    if (!p && f.opening && !(openN >= 0)) return toast('الرصيد الافتتاحي غير صحيح', true);
+    if (!p && f.unit === 'pc' && !Number.isInteger(openN)) return toast('عدد العبوات يجب أن يكون رقماً صحيحاً', true);
+    const opening = !p ? Math.round(openN * 1000) : 0;
+    if (p && p.unit !== f.unit && s.stock(p.id) !== 0) {
+      const now = fmtQty(s.stock(p.id), p.unit) + (p.unit === 'pc' ? ' عبوة' : '');
+      const ok = await confirmDlg(`رصيد هذا المنتج الآن ${now}. بعد تغيير طريقة البيع سيُقرأ الرقم نفسه ${f.unit === 'pc' ? 'كعدد عبوات' : 'بالكيلو'}، فقم بجرد المنتج بعد الحفظ لتصحيح الرصيد.`, 'متابعة');
+      if (!ok) return;
+    }
     if ((await attempt(() => s.saveProduct(prod, opening), 'تم الحفظ')) !== undefined) close();
   };
   return (
@@ -104,16 +112,19 @@ function ProductDlg({ s, p, barcode, close }: { s: PosStore; p?: Product; barcod
         <Field label="الاسم بالعربي"><input value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus /></Field>
         <Field label="الاسم بالإنجليزي (اختياري)"><input dir="ltr" value={f.nameEn} onChange={(e) => set('nameEn', e.target.value)} /></Field>
         <Field label="الفئة"><select value={f.category} onChange={(e) => set('category', e.target.value)}>{Array.from(new Set([...st.categories, f.category])).map((c) => <option key={c}>{c}</option>)}</select></Field>
-        <Field group label="طريقة البيع"><div className="seg"><button className={f.unit === 'kg' ? 'on' : ''} onClick={() => set('unit', 'kg')}>بالوزن (كغ)</button><button className={f.unit === 'pc' ? 'on' : ''} onClick={() => set('unit', 'pc')}>بالحبة</button></div></Field>
-        <Field label={f.unit === 'kg' ? 'سعر الكيلو شامل الضريبة' : 'السعر شامل الضريبة'}><input className="num" inputMode="decimal" value={f.price} onChange={(e) => set('price', e.target.value)} /></Field>
-        <Field label={f.unit === 'kg' ? 'تكلفة الكيلو (بدون ضريبة)' : 'التكلفة (بدون ضريبة)'} hint="تتحدث تلقائياً بالمتوسط المرجح عند الاستلام"><input className="num" inputMode="decimal" value={f.cost} onChange={(e) => set('cost', e.target.value)} /></Field>
+        <Field group label="طريقة البيع"><div className="choice2">
+          <button className={f.unit === 'kg' ? 'on' : ''} aria-pressed={f.unit === 'kg'} onClick={() => set('unit', 'kg')}><Scale className="ic" aria-hidden /><b>بالوزن</b><small>غرام / كيلو</small></button>
+          <button className={f.unit === 'pc' ? 'on' : ''} aria-pressed={f.unit === 'pc'} onClick={() => set('unit', 'pc')}><Package className="ic" aria-hidden /><b>بالعبوة</b><small>كيس / علبة</small></button>
+        </div></Field>
+        <Field label={f.unit === 'kg' ? 'سعر الكيلو شامل الضريبة' : 'سعر العبوة شامل الضريبة'}><input className="num" inputMode="decimal" value={f.price} onChange={(e) => set('price', e.target.value)} /></Field>
+        <Field label={f.unit === 'kg' ? 'تكلفة الكيلو (بدون ضريبة)' : 'تكلفة العبوة (بدون ضريبة)'} hint="تتحدث تلقائياً بالمتوسط المرجح عند الاستلام"><input className="num" inputMode="decimal" value={f.cost} onChange={(e) => set('cost', e.target.value)} /></Field>
         <Field label="الباركود (سطر لكل باركود)"><div className="row gap"><textarea dir="ltr" className="num" rows={2} value={f.barcodes} onChange={(e) => set('barcodes', e.target.value)} />
           <button className="icon-btn big" onClick={async () => { const c = await scanBarcode(); if (c) set('barcodes', (f.barcodes ? f.barcodes + '\n' : '') + c); }} aria-label="مسح"><ScanBarcode className="ic" aria-hidden /></button></div></Field>
         <Field label="رقم الميزان PLU" hint="لباركود الميزان الذي يبدأ بـ 2"><input dir="ltr" className="num" value={f.plu} onChange={(e) => set('plu', normDigits(e.target.value))} /></Field>
         <Field label="رمز الصنف SKU"><input dir="ltr" value={f.sku} onChange={(e) => set('sku', e.target.value)} /></Field>
         <Field label="المعاملة الضريبية"><select value={f.vat} onChange={(e) => set('vat', e.target.value)}>{(Object.keys(VAT_LABEL) as VatCat[]).map((k) => <option key={k} value={k}>{VAT_LABEL[k]}</option>)}</select></Field>
-        <Field label={f.unit === 'kg' ? 'حد إعادة الطلب (كغ)' : 'حد إعادة الطلب (حبة)'}><input className="num" inputMode="decimal" value={f.minStock} onChange={(e) => set('minStock', e.target.value)} /></Field>
-        {!p && <Field label={f.unit === 'kg' ? 'الرصيد الافتتاحي (كغ)' : 'الرصيد الافتتاحي (حبة)'}><input className="num" inputMode="decimal" value={f.opening} onChange={(e) => set('opening', e.target.value)} /></Field>}
+        <Field label={f.unit === 'kg' ? 'حد إعادة الطلب (كغ)' : 'حد إعادة الطلب (عدد العبوات)'}><input className="num" inputMode="decimal" value={f.minStock} onChange={(e) => set('minStock', e.target.value)} /></Field>
+        {!p && <Field label={f.unit === 'kg' ? 'الرصيد الافتتاحي (كغ)' : 'الرصيد الافتتاحي (عدد العبوات)'} hint={f.unit === 'kg' ? 'بالكيلو، مثل 2.5' : 'عدد الأكياس أو العلب الموجودة، مثل 40'}><input className="num" inputMode={f.unit === 'kg' ? 'decimal' : 'numeric'} value={f.opening} onChange={(e) => set('opening', e.target.value)} /></Field>}
         <label className="check"><input type="checkbox" checked={f.fav} onChange={(e) => set('fav', e.target.checked)} /> يظهر في المفضلة بشاشة البيع</label>
       </div>
     </Modal>
@@ -131,7 +142,7 @@ function CountDlg({ p, close }: { p: Product; close: () => void }) {
   return (
     <Modal title={`جرد: ${p.name}`} onClose={close} footer={<button className="btn primary block" disabled={isNaN(counted)} onClick={async () => { s.recordScan(p.barcodes[0] || p.id, 'count', p.id); if ((await attempt(() => s.countStock(p.id, counted, r), 'تم اعتماد الجرد')) !== undefined) close(); }}>اعتماد الجرد</button>}>
       <p>رصيد النظام الآن: <b className="num">{fmtQty(cur, p.unit)}</b></p>
-      <Field label={p.unit === 'kg' ? 'الكمية الفعلية (كغ)' : 'الكمية الفعلية (حبة)'}><input className="big-input num" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} autoFocus /></Field>
+      <Field label={p.unit === 'kg' ? 'الكمية الفعلية (كغ)' : 'الكمية الفعلية (عدد العبوات)'}><input className="big-input num" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} autoFocus /></Field>
       {!isNaN(counted) && <p>الفرق: <b className={'num ' + (counted - cur < 0 ? 'neg' : 'pos')}>{fmtQty(counted - cur, p.unit)}</b> بقيمة {sar(roundHalfUp(((counted - cur) * p.cost) / 1000))}</p>}
       <Field label="ملاحظة"><input value={r} onChange={(e) => setR(e.target.value)} placeholder="جرد نهاية الشهر" /></Field>
       <p className="hint">يُحتسب الفرق مقابل الرصيد لحظة الاعتماد، فالمبيعات أثناء العدّ لا تُفسد النتيجة إذا اعتمدت فور الانتهاء.</p>
@@ -143,7 +154,7 @@ function WasteDlg({ p, close }: { p: Product; close: () => void }) {
   const [v, setV] = useState(''); const [r, setR] = useState('');
   return (
     <Modal title={`تالف: ${p.name}`} onClose={close} footer={<button className="btn danger block" onClick={async () => { if ((await attempt(() => s.waste(p.id, qtyInput(p.unit, v), r), 'تم التسجيل')) !== undefined) close(); }}>تسجيل التالف</button>}>
-      <Field label={p.unit === 'kg' ? 'الكمية (كغ)' : 'الكمية (حبة)'}><input className="num" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} autoFocus /></Field>
+      <Field label={p.unit === 'kg' ? 'الكمية (كغ)' : 'الكمية (عدد العبوات)'}><input className="num" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} autoFocus /></Field>
       <Field label="السبب"><input value={r} onChange={(e) => setR(e.target.value)} placeholder="رطوبة / انتهاء صلاحية / عينة تذوق" /></Field>
     </Modal>
   );
@@ -187,7 +198,7 @@ function PurchaseDlg({ close }: { close: () => void }) {
           <div key={i} className="pur-line">
             <select value={l.pid} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, pid: e.target.value } : x)))}>{prods.map((p2) => <option key={p2.id} value={p2.id}>{p2.name}</option>)}</select>
             <input className="num" inputMode="decimal" placeholder={p?.unit === 'kg' ? 'كغ' : 'عدد'} value={l.qty} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />
-            <input className="num" inputMode="decimal" placeholder={p?.unit === 'kg' ? 'تكلفة الكيلو' : 'تكلفة الحبة'} value={l.cost} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, cost: e.target.value } : x)))} />
+            <input className="num" inputMode="decimal" placeholder={p?.unit === 'kg' ? 'تكلفة الكيلو' : 'تكلفة العبوة'} value={l.cost} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, cost: e.target.value } : x)))} />
             <button className="icon-btn" onClick={() => setLines(lines.filter((_, j) => j !== i))} aria-label="حذف"><X className="ic" aria-hidden /></button>
           </div>
         );
@@ -282,7 +293,7 @@ function ImportDlg({ close }: { close: () => void }) {
       {!rows ? <>
         <p>ارفع ملف Excel أو CSV بالأعمدة التالية (الترتيب غير مهم):</p>
         <p className="muted small">{TEMPLATE_HEAD.join(' · ')}</p>
-        <p className="hint">الوحدة: «حبة» أو «كيلو». الضريبة: 15 أو صفر أو معفى. اجعل عمود الباركود «نص» حتى تبقى الأصفار في البداية. افصل الباركودات المتعددة بـ |</p>
+        <p className="hint">الوحدة: «كيلو» للبيع بالوزن، أو «عبوة» (أو كيس / علبة / حبة) للبيع بالعدد. الضريبة: 15 أو صفر أو معفى. اجعل عمود الباركود «نص» حتى تبقى الأصفار في البداية. افصل الباركودات المتعددة بـ |</p>
         <div className="row gap wrap">
           <label className="btn primary">اختر الملف<input type="file" accept=".xlsx,.xls,.csv,.txt" hidden onChange={(e) => read(e.target.files?.[0])} /></label>
           <button className="btn ghost" onClick={() => downloadTemplate()}>تنزيل القالب</button>
@@ -301,7 +312,7 @@ async function downloadTemplate() {
   const XLSX = await import('xlsx');
   const ws = XLSX.utils.aoa_to_sheet([TEMPLATE_HEAD,
     ['لوز محمص', 'Roasted almonds', 'مكسرات', 'كيلو', '85', '52', '', '', '00101', '15', '2', '10'],
-    ['هيل حب 250غ', 'Cardamom 250g', 'بهارات', 'حبة', '39.5', '24', '06281234567890', 'CAR-250', '', '15', '5', '24']]);
+    ['هيل حب 250غ', 'Cardamom 250g', 'بهارات', 'عبوة', '39.5', '24', '06281234567890', 'CAR-250', '', '15', '5', '24']]);
   for (let r = 1; r <= 2; r++) { const a = XLSX.utils.encode_cell({ r, c: 6 }); if (ws[a]) { ws[a].t = 's'; ws[a].z = '@'; } const b = XLSX.utils.encode_cell({ r, c: 8 }); if (ws[b]) { ws[b].t = 's'; ws[b].z = '@'; } }
   ws['!cols'] = TEMPLATE_HEAD.map(() => ({ wch: 16 }));
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'المنتجات');
@@ -311,7 +322,7 @@ async function downloadTemplate() {
 
 export async function exportProducts(s: PosStore) {
   const rows = [TEMPLATE_HEAD.concat(['الرصيد الحالي', 'المعرف'])];
-  for (const p of s.data.products) rows.push([p.name, p.nameEn || '', p.category, p.unit === 'kg' ? 'كيلو' : 'حبة', fmt(p.price).replace(/,/g, ''), fmt(p.cost).replace(/,/g, ''),
+  for (const p of s.data.products) rows.push([p.name, p.nameEn || '', p.category, p.unit === 'kg' ? 'كيلو' : 'عبوة', fmt(p.price).replace(/,/g, ''), fmt(p.cost).replace(/,/g, ''),
     p.barcodes.join('|'), p.sku || '', p.plu || '', p.vat === 'S' ? '15' : p.vat === 'Z' ? 'صفر' : p.vat === 'E' ? 'معفى' : 'خارج', p.minStock !== undefined ? String(p.minStock / 1000) : '', '', String(s.stock(p.id) / 1000), p.id]);
   await attempt(() => saveFile('products.csv', csv(rows), 'text/csv;charset=utf-8'), 'تم التصدير');
 }

@@ -398,3 +398,11 @@ button.printer-chip { font: inherit; font-size: 13px; font-weight: 700; cursor: 
 .seg-btn b { font-size: 22px } .seg-btn span { font-size: 16px; color: var(--muted) }
 .seg-btn:active { background: var(--primary-soft); border-color: var(--primary) }
 @media (max-height: 560px) { .seg-btn { min-height: 64px } .seg-btn b { font-size: 18px } }
+
+/* ---------- product: sold by weight or by package ---------- */
+.choice2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+.choice2 button { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center; text-align: start; padding: 8px 12px; min-height: 58px; border: 2px solid var(--line-strong); border-radius: var(--r); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer }
+.choice2 button .ic { grid-row: span 2; width: 22px; height: 22px; color: var(--muted) }
+.choice2 button b { font-size: 16px } .choice2 button small { color: var(--muted); font-size: 12.5px }
+.choice2 button.on { border-color: var(--primary); background: var(--primary-soft); box-shadow: 0 0 0 2px var(--primary-soft) }
+.choice2 button.on .ic, .choice2 button.on b { color: var(--primary) }

@@ -132,7 +132,7 @@ function exportInvoices(s: PosStore, from: string, to: string) {
 }
 function exportLines(s: PosStore, from: string, to: string) {
   const rows: (string | number)[][] = [['الفاتورة', 'التاريخ', 'الصنف', 'الوحدة', 'الكمية', 'السعر', 'الخصم', 'الإجمالي', 'الضريبة', 'التكلفة', 'الفئة الضريبية', 'الشريحة', 'الفئة العمرية']];
-  for (const x of s.data.sales.filter(inR(from, to))) for (const l of x.lines) rows.push([x.no, fmtTime(x.ts), l.name, l.unit === 'kg' ? 'كغ' : 'حبة', l.qty / 1000, fmt(l.price), fmt(l.disc), fmt(l.gross), fmt(l.vatAmt), fmt(l.cost), l.vat, SEG_LABEL[x.seg || 'none'], AGE_LABEL[x.age || 'none']]);
+  for (const x of s.data.sales.filter(inR(from, to))) for (const l of x.lines) rows.push([x.no, fmtTime(x.ts), l.name, l.unit === 'kg' ? 'كغ' : 'عبوة', l.qty / 1000, fmt(l.price), fmt(l.disc), fmt(l.gross), fmt(l.vatAmt), fmt(l.cost), l.vat, SEG_LABEL[x.seg || 'none'], AGE_LABEL[x.age || 'none']]);
   return attempt(() => saveFile(`sale-lines-${from}-${to}.csv`, csv(rows), 'text/csv'), 'تم التصدير');
 }
 function exportMoves(s: PosStore, from: string, to: string) {
