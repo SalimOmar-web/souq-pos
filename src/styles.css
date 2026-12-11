@@ -406,3 +406,4 @@ button.printer-chip { font: inherit; font-size: 13px; font-weight: 700; cursor: 
 .choice2 button b { font-size: 16px } .choice2 button small { color: var(--muted); font-size: 12.5px }
 .choice2 button.on { border-color: var(--primary); background: var(--primary-soft); box-shadow: 0 0 0 2px var(--primary-soft) }
 .choice2 button.on .ic, .choice2 button.on b { color: var(--primary) }
+.hint-link { align-self: flex-start; font-size: 12.5px; padding: 2px 0 }

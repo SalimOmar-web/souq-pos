@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { fmt, fmtQty, lineAmount, roundHalfUp, sar, toH } from '../core/money';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { fmt, fmtQty, lineAmount, roundHalfUp, sar, toH, vatFromGross } from '../core/money';
 import type { VatCat } from '../core/money';
 import type { PosStore } from '../core/store';
 import type { Product, Purchase, Unit } from '../core/types';
@@ -7,6 +7,7 @@ import { csv, fmtTime, normAr, normDigits, uid } from '../core/util';
 import { saveFile } from '../platform';
 import { Empty, Field, Modal, Stat, attempt, confirmDlg, openDialog, toast, useStore } from './kit';
 import { scanBarcode } from './Scanner';
+import { englishName, improveEnglish } from './translateOnline';
 import { Package, ScanBarcode, Scale, X } from 'lucide-react';
 
 const VAT_LABEL: Record<VatCat, string> = { S: 'خاضع 15%', Z: 'نسبة صفرية', E: 'معفى', O: 'خارج النطاق' };
@@ -77,11 +78,37 @@ function ProductDlg({ s, p, barcode, close }: { s: PosStore; p?: Product; barcod
   const st = s.settings;
   const [f, setF] = useState({
     name: p?.name || '', nameEn: p?.nameEn || '', category: p?.category || st.categories[0] || 'أخرى', unit: (p?.unit || 'kg') as Unit,
-    price: p ? fmt(p.price).replace(/,/g, '') : '', cost: p ? fmt(p.cost).replace(/,/g, '') : '',
+    price: p ? fmt(p.price).replace(/,/g, '') : '', priceEx: '', cost: p ? fmt(p.cost).replace(/,/g, '') : '',
     barcodes: (p?.barcodes || (barcode ? [barcode] : [])).join('\n'), sku: p?.sku || '', plu: p?.plu || '', vat: (p?.vat || 'S') as VatCat,
     minStock: p?.minStock !== undefined ? String(p.unit === 'kg' ? p.minStock / 1000 : p.minStock / 1000) : '', fav: !!p?.fav, opening: '',
   });
   const set = (k: keyof typeof f, v: any) => setF({ ...f, [k]: v });
+  // selling price with and without VAT stay in step: typing either one fills the other
+  const rateOf = (vat: VatCat) => (st.vatRegistered && vat === 'S' ? st.vatRate : 0);
+  const rate = rateOf(f.vat);
+  const plain = (h: number) => fmt(h).replace(/,/g, '');
+  const exOf = (gross: string, bp: number) => { const g = toH(gross); return gross.trim() === '' || !(g >= 0) ? '' : plain(g - vatFromGross(g, bp)); };
+  const grossOf = (ex: string, bp: number) => { const e = toH(ex); return ex.trim() === '' || !(e >= 0) ? '' : plain(roundHalfUp((e * (10000 + bp)) / 10000)); };
+  useEffect(() => { if (p) setF((x) => ({ ...x, priceEx: exOf(x.price, rateOf(x.vat)) })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const gross = toH(f.price);
+  const vatIn = gross >= 0 ? vatFromGross(gross, rate) : NaN;
+  // English name follows the Arabic one until the user types their own English name
+  const [enAuto, setEnAuto] = useState(!p?.nameEn);
+  const autoRef = useRef(enAuto); autoRef.current = enAuto;
+  const req = useRef(0); const idle = useRef(0);
+  const fillEnglish = (name: string) => {
+    const { now, unknown } = englishName(name);
+    setF((x) => ({ ...x, name, nameEn: now }));
+    const id = ++req.current;
+    clearTimeout(idle.current);
+    // ask online only once typing pauses, and only for words the glossary does not know
+    if (unknown.length) idle.current = window.setTimeout(() => improveEnglish(name).then((better) => {
+      if (better && id === req.current && autoRef.current) setF((x) => (x.name === name ? { ...x, nameEn: better } : x));
+    }), 900);
+  };
+  useEffect(() => () => clearTimeout(idle.current), []);
+  const onName = (v: string) => { if (enAuto) fillEnglish(v); else set('name', v); };
+  useEffect(() => { if (p && !p.nameEn && p.name) fillEnglish(p.name); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const save = async (archive?: boolean) => {
     const price = toH(f.price), cost = f.cost ? toH(f.cost) : 0;
     if (!f.name.trim()) return toast('اسم المنتج مطلوب', true);
@@ -109,20 +136,26 @@ function ProductDlg({ s, p, barcode, close }: { s: PosStore; p?: Product; barcod
       {p && <button className="btn ghost" onClick={() => save(p.active)}>{p.active ? 'أرشفة' : 'إعادة تفعيل'}</button>}
       <button className="btn primary" onClick={() => save()}>حفظ</button></>}>
       <div className="form-grid">
-        <Field label="الاسم بالعربي"><input value={f.name} onChange={(e) => set('name', e.target.value)} autoFocus /></Field>
-        <Field label="الاسم بالإنجليزي (اختياري)"><input dir="ltr" value={f.nameEn} onChange={(e) => set('nameEn', e.target.value)} /></Field>
+        <Field label="الاسم بالعربي"><input value={f.name} onChange={(e) => onName(e.target.value)} autoFocus /></Field>
+        <div className="field">
+          <label className="lbl" htmlFor="name-en">الاسم بالإنجليزي</label>
+          <input id="name-en" dir="ltr" value={f.nameEn} onChange={(e) => { set('nameEn', e.target.value); setEnAuto(e.target.value.trim() === ''); }} />
+          {enAuto ? <span className="hint">يُكتب تلقائياً من الاسم العربي، ويمكنك تعديله</span>
+            : <button className="link hint-link" onClick={() => { setEnAuto(true); fillEnglish(f.name); }}>ترجمة تلقائية من الاسم العربي</button>}
+        </div>
         <Field label="الفئة"><select value={f.category} onChange={(e) => set('category', e.target.value)}>{Array.from(new Set([...st.categories, f.category])).map((c) => <option key={c}>{c}</option>)}</select></Field>
         <Field group label="طريقة البيع"><div className="choice2">
           <button className={f.unit === 'kg' ? 'on' : ''} aria-pressed={f.unit === 'kg'} onClick={() => set('unit', 'kg')}><Scale className="ic" aria-hidden /><b>بالوزن</b><small>غرام / كيلو</small></button>
           <button className={f.unit === 'pc' ? 'on' : ''} aria-pressed={f.unit === 'pc'} onClick={() => set('unit', 'pc')}><Package className="ic" aria-hidden /><b>بالعبوة</b><small>كيس / علبة</small></button>
         </div></Field>
-        <Field label={f.unit === 'kg' ? 'سعر الكيلو شامل الضريبة' : 'سعر العبوة شامل الضريبة'}><input className="num" inputMode="decimal" value={f.price} onChange={(e) => set('price', e.target.value)} /></Field>
-        <Field label={f.unit === 'kg' ? 'تكلفة الكيلو (بدون ضريبة)' : 'تكلفة العبوة (بدون ضريبة)'} hint="تتحدث تلقائياً بالمتوسط المرجح عند الاستلام"><input className="num" inputMode="decimal" value={f.cost} onChange={(e) => set('cost', e.target.value)} /></Field>
+        <Field label={f.unit === 'kg' ? 'سعر الكيلو شامل الضريبة' : 'سعر العبوة شامل الضريبة'}><input className="num" inputMode="decimal" value={f.price} onChange={(e) => { const v = e.target.value; setF((x) => ({ ...x, price: v, priceEx: exOf(v, rate) })); }} /></Field>
+        <Field label={f.unit === 'kg' ? 'سعر الكيلو قبل الضريبة' : 'سعر العبوة قبل الضريبة'} hint={rate ? (vatIn >= 0 && f.price ? `الضريبة ${rate / 100}%: ${sar(vatIn)}` : `يُحسب من السعر شامل الضريبة (${rate / 100}%)`) : 'لا ضريبة على هذا المنتج'}><input className="num" inputMode="decimal" value={f.priceEx} onChange={(e) => { const v = e.target.value; setF((x) => ({ ...x, priceEx: v, price: grossOf(v, rate) })); }} /></Field>
+        <Field label={f.unit === 'kg' ? 'تكلفة شراء الكيلو (بدون ضريبة)' : 'تكلفة شراء العبوة (بدون ضريبة)'} hint="سعر الشراء من المورد، لحساب الربح. يتحدث تلقائياً عند الاستلام"><input className="num" inputMode="decimal" value={f.cost} onChange={(e) => set('cost', e.target.value)} /></Field>
         <Field label="الباركود (سطر لكل باركود)"><div className="row gap"><textarea dir="ltr" className="num" rows={2} value={f.barcodes} onChange={(e) => set('barcodes', e.target.value)} />
           <button className="icon-btn big" onClick={async () => { const c = await scanBarcode(); if (c) set('barcodes', (f.barcodes ? f.barcodes + '\n' : '') + c); }} aria-label="مسح"><ScanBarcode className="ic" aria-hidden /></button></div></Field>
         <Field label="رقم الميزان PLU" hint="لباركود الميزان الذي يبدأ بـ 2"><input dir="ltr" className="num" value={f.plu} onChange={(e) => set('plu', normDigits(e.target.value))} /></Field>
         <Field label="رمز الصنف SKU"><input dir="ltr" value={f.sku} onChange={(e) => set('sku', e.target.value)} /></Field>
-        <Field label="المعاملة الضريبية"><select value={f.vat} onChange={(e) => set('vat', e.target.value)}>{(Object.keys(VAT_LABEL) as VatCat[]).map((k) => <option key={k} value={k}>{VAT_LABEL[k]}</option>)}</select></Field>
+        <Field label="المعاملة الضريبية"><select value={f.vat} onChange={(e) => { const v = e.target.value as VatCat; setF((x) => ({ ...x, vat: v, priceEx: exOf(x.price, rateOf(v)) })); }}>{(Object.keys(VAT_LABEL) as VatCat[]).map((k) => <option key={k} value={k}>{VAT_LABEL[k]}</option>)}</select></Field>
         <Field label={f.unit === 'kg' ? 'حد إعادة الطلب (كغ)' : 'حد إعادة الطلب (عدد العبوات)'}><input className="num" inputMode="decimal" value={f.minStock} onChange={(e) => set('minStock', e.target.value)} /></Field>
         {!p && <Field label={f.unit === 'kg' ? 'الرصيد الافتتاحي (كغ)' : 'الرصيد الافتتاحي (عدد العبوات)'} hint={f.unit === 'kg' ? 'بالكيلو، مثل 2.5' : 'عدد الأكياس أو العلب الموجودة، مثل 40'}><input className="num" inputMode={f.unit === 'kg' ? 'decimal' : 'numeric'} value={f.opening} onChange={(e) => set('opening', e.target.value)} /></Field>}
         <label className="check"><input type="checkbox" checked={f.fav} onChange={(e) => set('fav', e.target.checked)} /> يظهر في المفضلة بشاشة البيع</label>
