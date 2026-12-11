@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { fmt, fmtQty, lineAmount, roundHalfUp, sar, toH, vatFromGross } from '../core/money';
 import type { VatCat } from '../core/money';
 import type { PosStore } from '../core/store';
 import type { Product, Purchase, Unit } from '../core/types';
 import { csv, fmtTime, normAr, normDigits, uid } from '../core/util';
 import { saveFile } from '../platform';
-import { Empty, Field, Modal, Stat, attempt, confirmDlg, openDialog, toast, useStore } from './kit';
+import { Empty, Field, Modal, Stat, askText, attempt, confirmDlg, openDialog, toast, useStore } from './kit';
 import { scanBarcode } from './Scanner';
 import { englishName, improveEnglish } from './translateOnline';
 import { Package, ScanBarcode, Scale, X } from 'lucide-react';
@@ -17,14 +17,29 @@ export function InventoryScreen() {
   const s = useStore();
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<'all' | 'low' | 'archived'>('all');
+  const [cat, setCat] = useState('*'); // '*' = all categories, shown in sections
+  const catOf = (p: Product) => p.category || 'بدون فئة';
+  const base = useMemo(() => s.data.products
+    .filter((p) => (filter === 'archived' ? !p.active : p.active))
+    .filter((p) => filter !== 'low' || (p.minStock !== undefined && s.stock(p.id) <= p.minStock)), [s.getVersion(), filter]); // eslint-disable-line react-hooks/exhaustive-deps
+  // categories in the order set in Settings, then any others the products use
+  const { cats, counts } = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of base) counts.set(catOf(p), (counts.get(catOf(p)) || 0) + 1);
+    // with no filter every category is listed, even an empty new one; with a filter only those that have items
+    const known = s.settings.categories.filter((c) => counts.has(c) || filter === 'all');
+    return { cats: [...known, ...[...counts.keys()].filter((c) => !known.includes(c)).sort((a, b) => a.localeCompare(b))], counts };
+  }, [base, s.settings.categories.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
+  const n = normAr(q); const searching = !!n;
+  const curCat = cat !== '*' && !cats.includes(cat) ? '*' : cat;
   const list = useMemo(() => {
-    const n = normAr(q);
-    return s.data.products
-      .filter((p) => (filter === 'archived' ? !p.active : p.active))
-      .filter((p) => !n || normAr(p.name).includes(n) || p.barcodes.some((b) => b.includes(n)) || p.sku === n)
-      .filter((p) => filter !== 'low' || (p.minStock !== undefined && s.stock(p.id) <= p.minStock))
-      .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
-  }, [s.getVersion(), q, filter]);
+    const order = new Map(cats.map((c, i) => [c, i]));
+    return base
+      .filter((p) => !n || normAr(p.name).includes(n) || normAr(p.nameEn || '').includes(n) || p.barcodes.some((b) => b.includes(n)) || p.sku === n)
+      .filter((p) => searching || curCat === '*' || catOf(p) === curCat)
+      .sort((a, b) => (order.get(catOf(a))! - order.get(catOf(b))!) || a.name.localeCompare(b.name));
+  }, [base, cats, n, curCat]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sections = searching || curCat === '*';
   const value = s.activeProducts.reduce((a, p) => a + roundHalfUp((Math.max(0, s.stock(p.id)) * p.cost) / 1000), 0);
   const low = s.activeProducts.filter((p) => p.minStock !== undefined && s.stock(p.id) <= p.minStock).length;
   return (
@@ -46,12 +61,20 @@ export function InventoryScreen() {
         <input className="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="بحث بالاسم أو الباركود" />
         <div className="seg">{(['all', 'low', 'archived'] as const).map((f) => <button key={f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'الكل' : f === 'low' ? 'ناقص' : 'مؤرشف'}</button>)}</div>
       </div>
+      {cats.length > 0 && <div className="chips scroll" role="tablist" aria-label="الفئات">
+        {['*', ...cats].map((c) => <button key={c} role="tab" aria-selected={curCat === c && !searching} className={'chip' + (curCat === c && !searching ? ' on' : '')} onClick={() => { setCat(c); setQ(''); }}>
+          {c === '*' ? 'كل الأصناف' : c}<span className="chip-n num">{c === '*' ? base.length : counts.get(c) || 0}</span></button>)}
+        <button className="chip add" onClick={() => newCategory(s).then((c) => { if (c) { setCat(c); setQ(''); } })}>+ فئة</button>
+      </div>}
       <div className="table-wrap"><table className="tbl stack">
         <thead><tr><th>المنتج</th><th>الفئة</th><th>السعر</th><th>التكلفة</th><th>الرصيد</th><th></th></tr></thead>
-        <tbody>{list.map((p) => {
+        <tbody>{list.map((p, i) => {
           const st = s.stock(p.id); const isLow = p.minStock !== undefined && st <= p.minStock;
+          const head = sections && (i === 0 || catOf(list[i - 1]) !== catOf(p));
           return (
-            <tr key={p.id}>
+            <Fragment key={p.id}>
+            {head && <tr className="cat-row"><th colSpan={6}><button className="link" onClick={() => { setCat(catOf(p)); setQ(''); }}>{catOf(p)}</button> <span className="muted num">· {searching ? list.filter((x) => catOf(x) === catOf(p)).length : counts.get(catOf(p))} صنف</span></th></tr>}
+            <tr>
               <td><button className="link strong" onClick={() => editProduct(s, p)}>{p.name}</button>{p.barcodes[0] && <small className="muted block num" dir="ltr">{p.barcodes[0]}</small>}</td>
               <td>{p.category}</td>
               <td className="num">{fmt(p.price)}{p.unit === 'kg' ? '/كغ' : '/عبوة'}</td>
@@ -63,11 +86,22 @@ export function InventoryScreen() {
                 <button className="link" onClick={() => openDialog<void>((c) => <HistoryDlg p={p} close={c} />)}>الحركة</button>
               </td>
             </tr>
+            </Fragment>
           );
         })}</tbody>
       </table>{!list.length && <Empty>لا توجد منتجات هنا.</Empty>}</div>
     </div>
   );
+}
+
+const NEW_CAT = '__new_category__';
+/** New category from the stock screen or the product form; returns its name, or null. */
+async function newCategory(s: PosStore): Promise<string | null> {
+  const name = await askText('فئة جديدة', 'اسم الفئة', 'مثال: تمور');
+  if (!name) return null;
+  const c = await attempt(() => s.addCategory(name));
+  if (c) toast(`تمت إضافة الفئة «${c}»`);
+  return c || null;
 }
 
 // ---------- product form ----------
@@ -143,7 +177,7 @@ function ProductDlg({ s, p, barcode, close }: { s: PosStore; p?: Product; barcod
           {enAuto ? <span className="hint">يُكتب تلقائياً من الاسم العربي، ويمكنك تعديله</span>
             : <button className="link hint-link" onClick={() => { setEnAuto(true); fillEnglish(f.name); }}>ترجمة تلقائية من الاسم العربي</button>}
         </div>
-        <Field label="الفئة"><select value={f.category} onChange={(e) => set('category', e.target.value)}>{Array.from(new Set([...st.categories, f.category])).map((c) => <option key={c}>{c}</option>)}</select></Field>
+        <Field label="الفئة"><select value={f.category} onChange={async (e) => { const v = e.target.value; if (v !== NEW_CAT) return set('category', v); const c = await newCategory(s); if (c) setF((x) => ({ ...x, category: c })); }}>{Array.from(new Set([...st.categories, f.category])).map((c) => <option key={c}>{c}</option>)}<option value={NEW_CAT}>+ فئة جديدة…</option></select></Field>
         <Field group label="طريقة البيع"><div className="choice2">
           <button className={f.unit === 'kg' ? 'on' : ''} aria-pressed={f.unit === 'kg'} onClick={() => set('unit', 'kg')}><Scale className="ic" aria-hidden /><b>بالوزن</b><small>غرام / كيلو</small></button>
           <button className={f.unit === 'pc' ? 'on' : ''} aria-pressed={f.unit === 'pc'} onClick={() => set('unit', 'pc')}><Package className="ic" aria-hidden /><b>بالعبوة</b><small>كيس / علبة</small></button>

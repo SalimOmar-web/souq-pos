@@ -6,7 +6,7 @@ import type {
 } from './types';
 import { defaultAttendance, defaultSettings } from './types';
 import { nextKind } from './attendance';
-import { hashPin, normDigits, riyadhDate, uid } from './util';
+import { hashPin, normAr, normDigits, riyadhDate, uid } from './util';
 import { isoUtc, phase1Qr } from './zatca';
 
 export interface CartLine { key: string; pid: string; qty: number; disc: number; price?: number; amount?: number }
@@ -163,6 +163,19 @@ export class PosStore {
     await this.write([['settings', settings], ['users', u]]);
     this.user = u; this.bump();
   }
+  /** Adds a product category (supervisor or owner). A name that already exists is returned as is. */
+  async addCategory(name: string): Promise<string> {
+    this.require('supervisor');
+    const n = name.replace(/\s+/g, ' ').trim();
+    if (!n) throw new PosError('اكتب اسم الفئة');
+    if (n.length > 30) throw new PosError('اسم الفئة طويل — 30 حرفاً كحد أقصى');
+    const have = this.settings.categories.find((c) => normAr(c) === normAr(n));
+    if (have) return have;
+    const next: Settings = { ...this.settings, categories: [...this.settings.categories, n] };
+    await this.write([['settings', { ...next, id: 'main' }]]);
+    return n;
+  }
+
   async saveSettings(patch: Partial<Settings>) {
     this.require('owner');
     if (patch.vatRegistered !== undefined || patch.vatNo !== undefined) {

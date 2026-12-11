@@ -407,3 +407,10 @@ button.printer-chip { font: inherit; font-size: 13px; font-weight: 700; cursor: 
 .choice2 button.on { border-color: var(--primary); background: var(--primary-soft); box-shadow: 0 0 0 2px var(--primary-soft) }
 .choice2 button.on .ic, .choice2 button.on b { color: var(--primary) }
 .hint-link { align-self: flex-start; font-size: 12.5px; padding: 2px 0 }
+
+/* ---------- stock: category chips and sections ---------- */
+.chip-n { margin-inline-start: 6px; font-size: 12px; opacity: .75; font-weight: 700 }
+.tbl .cat-row th { background: var(--surface2); text-align: start; padding: 8px 12px; font-size: 15px; color: var(--ink); border-bottom: 1px solid var(--line) }
+.tbl .cat-row .link { font-weight: 700; font-size: 15px; color: var(--ink) }
+@media (max-width: 600px) { .stack .cat-row { display: block !important; padding: 0 !important } .stack .cat-row th { display: block } }
+.chip.add { border-style: dashed; color: var(--primary); border-color: var(--primary) }

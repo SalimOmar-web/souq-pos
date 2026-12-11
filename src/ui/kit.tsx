@@ -81,6 +81,23 @@ export function confirmDlg(text: string, okLabel = 'تأكيد', danger = false)
   ));
 }
 
+/** Asks for one line of text; resolves to the text, or null when cancelled. */
+export function askText(title: string, label: string, placeholder = '') {
+  return openDialog<string | null>((close) => <AskTextDlg title={title} label={label} placeholder={placeholder} close={close} />);
+}
+function AskTextDlg({ title, label, placeholder, close }: { title: string; label: string; placeholder: string; close: (v: string | null) => void }) {
+  const [v, setV] = useState('');
+  const ref = useAutoFocus<HTMLInputElement>();
+  const ok = () => { if (v.trim()) close(v.trim()); };
+  return (
+    <Modal title={title} onClose={() => close(null)} footer={<>
+      <button className="btn ghost" onClick={() => close(null)}>إلغاء</button>
+      <button className="btn primary" disabled={!v.trim()} onClick={ok}>إضافة</button></>}>
+      <Field label={label}><input ref={ref} value={v} maxLength={30} placeholder={placeholder} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') ok(); }} /></Field>
+    </Modal>
+  );
+}
+
 export function PinPad({ onDone, label, busy, keyboard = true }: { onDone: (pin: string) => void; label?: string; busy?: boolean; keyboard?: boolean }) {
   const [pin, setPin] = useState('');
   const root = useRef<HTMLDivElement>(null);

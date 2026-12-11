@@ -64,3 +64,19 @@ describe('stock on hand stays exact while updated incrementally', () => {
     expect(performance.now() - t0).toBeLessThan(3000);
   });
 });
+
+describe('categories', () => {
+  it('supervisor adds a category; the same name again is not duplicated; a cashier cannot add', async () => {
+    let t = Date.UTC(2026, 11, 11, 6, 0, 0);
+    const s = await new PosStore(new LocalLike(), 'A', () => (t += 1000)).init();
+    await s.setup({ storeName: 'محمصة', vatNo: '310122393500003' }, { name: 'م', pin: '1234' });
+    const before = s.settings.categories.length;
+    expect(await s.addCategory('  تمور  ')).toBe('تمور');
+    expect(await s.addCategory('تمور')).toBe('تمور');
+    expect(s.settings.categories.length).toBe(before + 1);
+    await expect(s.addCategory(' ')).rejects.toThrow('اكتب اسم الفئة');
+    const cashier = await s.saveUser({ id: 'c1', name: 'كاشير', role: 'cashier', active: true }, '5678');
+    s.logout(); await s.login(cashier.id, '5678');
+    await expect(s.addCategory('هدايا')).rejects.toThrow();
+  });
+});
