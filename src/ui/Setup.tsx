@@ -80,7 +80,7 @@ export function Login() {
     let buf = ''; let last = 0;
     const h = (e: KeyboardEvent) => {
       if (document.querySelector('.overlay')) return;
-      const now = performance.now(); if (now - last > 80) buf = ''; last = now;
+      const now = e.timeStamp || performance.now(); // when the key arrived, not when we got to it (busy moments must not split a scan) if (now - last > 80) buf = ''; last = now;
       if (e.key === 'Enter' || e.key === 'Tab') {
         const u = buf.length >= 4 ? s.userByBadge(buf) : null; buf = '';
         if (u) { e.preventDefault(); e.stopPropagation(); setPadKey((k) => k + 1); openAttendance(s, u, 'badge'); }

@@ -207,7 +207,7 @@ function ScannerTest() {
         <input dir="ltr" className="num" value={v} placeholder="امسح هنا" autoComplete="off"
           onChange={(e) => setV(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key.length === 1) times.current.push(performance.now());
+            if (e.key.length === 1) times.current.push(e.timeStamp || performance.now());
             if (e.key !== 'Enter' && e.key !== 'Tab') return;
             e.preventDefault();
             const t = times.current; times.current = [];

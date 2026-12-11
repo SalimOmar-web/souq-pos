@@ -98,7 +98,7 @@ export function Sell() {
     const h = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || document.querySelector('.overlay'))) return;
-      const now = performance.now();
+      const now = e.timeStamp || performance.now(); // when the key arrived, not when we got to it (busy moments must not split a scan)
       if (now - last > 60) buf = '';
       last = now;
       if (e.key === 'Enter' || e.key === 'Tab') { if (buf.length >= 4) { e.preventDefault(); handleCode(buf); } buf = ''; return; }
@@ -269,7 +269,7 @@ function DoneDlg({ sale, close }: { sale: Sale; close: (next?: string) => void }
     const h = (e: KeyboardEvent) => {
       const overlays = document.querySelectorAll('.overlay');
       if (overlays[overlays.length - 1] !== box.current?.closest('.overlay')) return;
-      const now = performance.now(); if (now - last > 80) buf = ''; last = now;
+      const now = e.timeStamp || performance.now(); // when the key arrived, not when we got to it (busy moments must not split a scan) if (now - last > 80) buf = ''; last = now;
       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); close(buf.length >= 4 ? buf : undefined); buf = ''; return; }
       if (e.key.length === 1) buf += e.key;
     };
