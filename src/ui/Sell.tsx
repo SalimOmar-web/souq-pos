@@ -464,23 +464,36 @@ function CustomerDlg({ close }: { close: (v: { seg?: Seg; age?: AgeBand } | null
 }
 function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null) => void; onPay: (p: Payment[], tendered: number) => Promise<Sale> }) {
   const [cards, setCards] = useState<Payment[]>([]);
+  const [cashOn, setCashOn] = useState(false); // the cashier must pick a payment method first
   const [cash, setCash] = useState('');
+  const fresh = useRef(false); // amount filled in by the app: the first key typed replaces it
   const [busy, setBusy] = useState(false);
   const cardSum = cards.reduce((a, p) => a + p.amount, 0);
   const remaining = Math.max(0, total - cardSum);
-  const tendered = cash ? toH(cash) : 0;
+  const tendered = cashOn && cash ? toH(cash) : 0;
   const cashApplied = Math.min(isNaN(tendered) ? 0 : tendered, remaining);
   const due = remaining - cashApplied;
   const change = (isNaN(tendered) ? 0 : tendered) - cashApplied;
   // change of 500 riyals or more means a wrong number (or a barcode scanned into the field), never real cash
   const tooMuch = change >= 50_000;
+  const chosen = cashOn || cards.length > 0;
+  const plain = (h: number) => fmt(h).replace(/,/g, '');
 
+  const pickCash = () => {
+    setCashOn(true);
+    if (!cash) { setCash(plain(remaining)); fresh.current = true; } // exact cash: one more tap on «إتمام البيع»
+  };
+  const typeCash = (f: (v: string) => string) => { const wasFresh = fresh.current; fresh.current = false; setCash((v) => f(wasFresh ? '' : v)); };
   const addCard = async (m: PayMethod) => {
-    const p = await openDialog<Payment | null>((c) => <CardDlg method={m} def={due > 0 ? due : remaining} max={remaining} close={c} />);
+    // an amount the app filled in for cash is dropped when the customer pays by card instead
+    const keepCash = cashOn && !fresh.current && cashApplied > 0 && cashApplied < remaining;
+    const cashPart = keepCash ? cashApplied : 0;
+    const p = await openDialog<Payment | null>((c) => <CardDlg method={m} def={remaining - cashPart} max={remaining} close={c} />);
     if (!p) return;
+    if (!keepCash) { setCashOn(false); setCash(''); fresh.current = false; }
     const next = [...cards, p]; setCards(next);
     // the card pays the whole bill: nothing left to enter, finish straight away
-    if (!cash.trim() && next.reduce((a, x) => a + x.amount, 0) === total) finish(next, 0, 0);
+    if (!keepCash && next.reduce((a, x) => a + x.amount, 0) === total) finish(next, 0, 0);
   };
   const finish = async (cs = cards, cashAmt = cashApplied, tend = tendered) => {
     if (busy) return;
@@ -490,27 +503,34 @@ function PayDlg({ total, close, onPay }: { total: number; close: (s: Sale | null
     setBusy(false);
     if (sale) close(sale);
   };
+  const canFinish = chosen && due === 0 && !busy && !tooMuch;
   return (
-    <Modal wide title="الدفع" onClose={() => close(null)} footer={<button className="btn pay xl block" disabled={due > 0 || busy || tooMuch} onClick={() => finish()}>{due > 0 ? `المتبقي ${sar(due)}` : 'إتمام البيع ✓'}</button>}>
-      <div className="numentry">
+    <Modal wide title="الدفع" onClose={() => close(null)} footer={<button className="btn pay xl block" disabled={!canFinish} onClick={() => finish()}>{!chosen ? 'اختر طريقة الدفع' : due > 0 ? `المتبقي ${sar(due)}` : 'إتمام البيع ✓'}</button>}>
+      <div className={'numentry' + (cashOn ? '' : ' no-pad')}>
         <div className="ne-main">
           <section className="pay-sec">
             <div className="pay-head"><h3><Banknote className="ic" aria-hidden />المبلغ المطلوب</h3><b className="num">{sar(total)}</b></div>
-            <Field group label="المبلغ المستلم">
-              <div className="ne-cash">
-                <NumDisplay value={cash} placeholder={remaining ? fmt(remaining) : '0.00'} unit="ريال" label="المبلغ المستلم" />
-                <button className="btn ghost" disabled={remaining === 0} onClick={() => setCash(fmt(remaining).replace(/,/g, ''))}>المبلغ كاملاً</button>
-              </div>
-            </Field>
-            {tooMuch ? <p className="err">المبلغ المستلم غير منطقي — تأكد من الرقم</p> : change > 0 && <div className="change-banner row-banner">الباقي للعميل <b className="num">{sar(change)}</b></div>}
           </section>
           <section className="pay-sec">
-            <h3><CreditCard className="ic" aria-hidden />نوع الدفع بالبطاقة</h3>
-            <div className="quick">{PAY_CARD_METHODS.map((m) => <button key={m} className="btn ghost" disabled={remaining === 0} onClick={() => addCard(m)}>{METHOD_LABEL[m]}</button>)}</div>
+            <h3><CreditCard className="ic" aria-hidden />طريقة الدفع</h3>
+            <div className="pay-methods" role="group" aria-label="طريقة الدفع">
+              <button className={'pm' + (cashOn ? ' on' : '')} aria-pressed={cashOn} disabled={remaining === 0 && !cashOn} onClick={pickCash}><Banknote aria-hidden />نقداً</button>
+              {PAY_CARD_METHODS.map((m) => { const on = cards.some((c) => c.method === m); return <button key={m} className={'pm' + (on ? ' on' : '')} aria-pressed={on} disabled={remaining === 0} onClick={() => addCard(m)}><CreditCard aria-hidden />{METHOD_LABEL[m]}</button>; })}
+            </div>
+            {!chosen && <p className="hint center">اختر نقداً أو مدى أو فيزا لإتمام البيع</p>}
+            {cashOn && <>
+              <Field group label="المبلغ المستلم">
+                <div className="ne-cash">
+                  <NumDisplay value={cash} placeholder={remaining ? fmt(remaining) : '0.00'} unit="ريال" label="المبلغ المستلم" />
+                  <button className="btn ghost" disabled={remaining === 0} onClick={() => { setCash(plain(remaining)); fresh.current = true; }}>المبلغ كاملاً</button>
+                </div>
+              </Field>
+              {tooMuch ? <p className="err">المبلغ المستلم غير منطقي — تأكد من الرقم</p> : change > 0 && <div className="change-banner row-banner">الباقي للعميل <b className="num">{sar(change)}</b></div>}
+            </>}
             {cards.map((c, i) => <div key={i} className="t-row"><span>{METHOD_LABEL[c.method]} · موافقة {c.approval}</span><span className="num">{fmt(c.amount)} <button className="link danger-t" onClick={() => setCards(cards.filter((_, j) => j !== i))}>حذف</button></span></div>)}
           </section>
         </div>
-        <NumPad onChange={setCash} onEnter={() => { if (due === 0 && !tooMuch) finish(); }} />
+        {cashOn && <NumPad onChange={typeCash} onEnter={() => { if (canFinish) finish(); }} />}
       </div>
     </Modal>
   );

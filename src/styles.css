@@ -441,3 +441,13 @@ button.printer-chip { font: inherit; font-size: 13px; font-weight: 700; cursor: 
 .grid.arranging .tile { cursor: pointer }
 .tile.picked { border-color: var(--primary) !important; border-style: solid !important; background: var(--primary-soft); box-shadow: 0 0 0 3px var(--primary-soft) }
 .tile.drop { border-color: var(--primary) !important; border-style: solid !important; background: var(--primary-soft); outline: 3px dashed var(--primary); outline-offset: -6px }
+
+/* ---------- payment: method is chosen first ---------- */
+.pay-methods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px }
+.pay-methods .pm { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 58px; border: 2px solid var(--line-strong); border-radius: var(--r); background: var(--surface); color: var(--ink); font: inherit; font-size: 18px; font-weight: 700; cursor: pointer }
+.pay-methods .pm svg { width: 22px; height: 22px; color: var(--muted) }
+.pay-methods .pm.on { border-color: var(--pay, #067647); background: var(--good-soft); color: var(--good) } .pay-methods .pm.on svg { color: var(--good) }
+.pay-methods .pm:disabled { opacity: .45; cursor: not-allowed }
+.ne-main .pay-sec .field { margin-top: 10px }
+@media (min-width: 700px) { .numentry.no-pad { grid-template-columns: 1fr } }
+@media (max-height: 640px) { .pay-methods .pm { min-height: 48px; font-size: 16px } }
