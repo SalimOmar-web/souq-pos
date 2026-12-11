@@ -293,7 +293,7 @@ export function askWeight(p: Product): Promise<{ qty: number; amount?: number } 
   return openDialog<{ qty: number; amount?: number } | null>((close) => <WeightDlg p={p} close={close} />);
 }
 function WeightDlg({ p, close }: { p: Product; close: (w: { qty: number; amount?: number } | null) => void }) {
-  const [mode, setMode] = useState<'g' | 'sar'>('g');
+  const [mode, setMode] = useState<'g' | 'sar'>('sar'); // most customers ask for an amount in riyals
   const [v, setV] = useState('');
   const n = Number(v || 0);
   const grams = mode === 'g' ? Math.round(n) : (p.price > 0 ? roundHalfUp((toH(v || '0') * 1000) / p.price) : 0);
@@ -306,7 +306,7 @@ function WeightDlg({ p, close }: { p: Product; close: (w: { qty: number; amount?
       <div className="numentry">
         <div className="ne-main">
           <div className="ne-head">
-            <div className="seg"><button className={mode === 'g' ? 'on' : ''} onClick={() => pick('g')}>بالوزن (غرام)</button><button className={mode === 'sar' ? 'on' : ''} onClick={() => pick('sar')}>بالمبلغ (ريال)</button></div>
+            <div className="seg"><button className={mode === 'sar' ? 'on' : ''} onClick={() => pick('sar')}>بالمبلغ (ريال)</button><button className={mode === 'g' ? 'on' : ''} onClick={() => pick('g')}>بالوزن (غرام)</button></div>
             <span className="muted">سعر الكيلو <b className="num">{sar(p.price)}</b></span>
           </div>
           <NumDisplay value={v} placeholder={mode === 'g' ? '0' : '0.00'} unit={mode === 'g' ? 'غرام' : 'ريال'} label="الكمية" />
