@@ -1,7 +1,8 @@
 import React, { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Banknote, CreditCard, GripVertical, History, LayoutGrid, Minus, Pause, Plus, ScanBarcode, Search, ShoppingCart, Star, Trash2, X } from 'lucide-react';
+import { Banknote, CreditCard, GripVertical, Lightbulb, History, LayoutGrid, Minus, Pause, Plus, ScanBarcode, Search, ShoppingCart, Star, Trash2, X } from 'lucide-react';
 import { fmt, fmtQty, lineAmount, roundHalfUp, sar, toH } from '../core/money';
 import { byPos, newCart, roleAtLeast } from '../core/store';
+import { suggestFor, type Suggestion } from '../core/recommend';
 import type { Cart, CartLine } from '../core/store';
 import type { AgeBand, PayMethod, Payment, Product, Sale, Seg } from '../core/types';
 import { normAr, normDigits, uid } from '../core/util';
@@ -42,6 +43,8 @@ export function Sell() {
   const search = useRef<HTMLInputElement>(null);
   const cartRef = useRef(cart); cartRef.current = cart;
   const paying = useRef(false); // a double tap on «الدفع» must not open two payment windows
+  const suggested = useRef(new Set<string>()); // suggestions are offered once per invoice
+  const payNowRef = useRef<() => Promise<void>>(async () => {});
   const st = s.settings;
 
   const priced = useMemo(() => { try { return s.priceCart(cart); } catch { return null; } }, [cart, s, s.getVersion()]);
@@ -59,11 +62,11 @@ export function Sell() {
     return list.slice(0, 120);
   }, [products, dq, cat, hasFav]);
 
-  const addLine = useCallback((p: Product, qty: number, amount?: number) => {
+  const addLine = useCallback((p: Product, qty: number, amount?: number, sug?: boolean) => {
     setCart((c) => {
       const i = amount !== undefined ? -1 : c.lines.findIndex((l) => l.pid === p.id && l.price === undefined && !l.disc && p.unit === 'pc');
       if (i >= 0) { const lines = [...c.lines]; lines[i] = { ...lines[i], qty: lines[i].qty + qty }; return { ...c, lines }; }
-      return { ...c, lines: [...c.lines, { key: uid(), pid: p.id, qty, disc: 0, amount }] };
+      return { ...c, lines: [...c.lines, { key: uid(), pid: p.id, qty, disc: 0, amount, ...(sug ? { sug } : {}) }] };
     });
     navigator.vibrate?.(15);
   }, []);
@@ -145,7 +148,24 @@ export function Sell() {
   const pay = async () => {
     if (!priced || !count || paying.current) return;
     paying.current = true;
-    try { await payNow(); } finally { paying.current = false; }
+    try {
+      // before payment, once per invoice: products this customer may also want
+      if (!st.suggestOff && !suggested.current.has(cart.id)) {
+        suggested.current.add(cart.id);
+        const stocked = new Set(s.data.movements.map((m) => m.pid)); // items never stocked are not treated as sold out
+        const list = suggestFor(s.data, cart.lines.map((l) => l.pid), (id) => (stocked.has(id) ? s.stock(id) : Infinity), Date.now());
+        if (list.length) {
+          const go = await openDialog<boolean>((close) => <SuggestDlg items={list} onAdd={addSuggested} onScan={handleCode} close={close} />);
+          if (!go) return; // closed with X: back to the invoice
+          await new Promise((r) => setTimeout(r, 0)); // let the invoice update with what was added
+        }
+      }
+      await payNowRef.current();
+    } finally { paying.current = false; }
+  };
+  const addSuggested = async (p: Product) => {
+    if (p.unit === 'kg') { const w = await askWeight(p); if (!w) return false; addLine(p, w.qty, w.amount, true); return true; }
+    addLine(p, 1000, undefined, true); return true;
   };
   const payNow = async () => {
     if (!priced) return;
@@ -170,6 +190,7 @@ export function Sell() {
     const next = await openDialog<string | undefined>((close) => <DoneDlg sale={sale} close={close} />);
     if (next) handleCode(next);
   };
+  payNowRef.current = payNow;
 
   const cats = ['★', '*', ...st.categories];
   return (
@@ -338,6 +359,49 @@ function ArrangeGrid({ items, onSave, onCancel }: { items: Product[]; onSave: (i
         ))}
       </div>
     </>
+  );
+}
+
+/** Before payment: up to three products to offer the customer, each added with one tap. */
+function SuggestDlg({ items, onAdd, onScan, close }: { items: Suggestion[]; onAdd: (p: Product) => Promise<boolean>; onScan: (code: string) => void; close: (go: boolean) => void }) {
+  const [added, setAdded] = useState<Record<string, boolean>>({});
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let buf = ''; let last = 0;
+    const h = (e: KeyboardEvent) => {
+      const o = document.querySelectorAll('.overlay');
+      if (o[o.length - 1] !== box.current?.closest('.overlay')) return;
+      const now = e.timeStamp || performance.now(); if (now - last > 80) buf = ''; last = now;
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        if (buf.length >= 4) onScan(buf); else close(true); // a scanned item goes into the invoice; Enter alone continues
+        buf = ''; return;
+      }
+      if (e.key.length === 1) buf += e.key;
+    };
+    window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
+  }, [close, onScan]);
+  const n = Object.keys(added).length;
+  return (
+    <Modal title="اقترح على العميل" onClose={() => close(false)} footer={<button className="btn pay xl block" onClick={() => close(true)}>متابعة للدفع{n ? ` · أُضيف ${n}` : ''} ↵</button>}>
+      <div ref={box}>
+        <p className="sug-lead"><Lightbulb className="ic" aria-hidden />قبل الدفع، اعرض على العميل:</p>
+        <div className="sug-list">
+          {items.map(({ p, why }) => (
+            <div key={p.id} className={'sug' + (added[p.id] ? ' added' : '')}>
+              <div className="sug-txt">
+                <b>{p.name}</b>
+                <span className="num">{sar(p.price)}{p.unit === 'kg' ? ' / كغ' : ''}</span>
+                <small>{why}</small>
+              </div>
+              <button className={'btn ' + (added[p.id] ? 'ghost' : 'primary')} disabled={!!added[p.id]} onClick={async () => { if (await onAdd(p)) setAdded((a) => ({ ...a, [p.id]: true })); }}>
+                {added[p.id] ? '✓ أُضيف' : <><Plus className="ic" aria-hidden />إضافة</>}
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    </Modal>
   );
 }
 

@@ -9,7 +9,7 @@ import { nextKind } from './attendance';
 import { hashPin, normAr, normDigits, riyadhDate, uid } from './util';
 import { isoUtc, phase1Qr } from './zatca';
 
-export interface CartLine { key: string; pid: string; qty: number; disc: number; price?: number; amount?: number }
+export interface CartLine { key: string; pid: string; qty: number; disc: number; price?: number; amount?: number; sug?: boolean }
 export interface Cart { id: string; lines: CartLine[]; orderDisc: number; customer?: { name?: string; vatNo?: string } }
 export const newCart = (): Cart => ({ id: uid(), lines: [], orderDisc: 0 });
 
@@ -321,7 +321,7 @@ export class PosStore {
       id: uid(), no, device: this.device, ts, bizDate: sh.bizDate, shiftId: sh.id, userId: u.id, userName: u.name,
       lines: lines.map(({ p, l, price }, i) => ({
         pid: p.id, name: p.name, unit: p.unit, vat: p.vat, price, qty: l.qty, disc: t.lines[i].listGross - t.lines[i].gross,
-        gross: t.lines[i].gross, vatAmt: t.lines[i].vatAmt, cost: roundHalfUp((p.cost * l.qty) / 1000),
+        gross: t.lines[i].gross, vatAmt: t.lines[i].vatAmt, cost: roundHalfUp((p.cost * l.qty) / 1000), ...(l.sug ? { sug: true } : {}),
       })),
       subtotal: t.subtotal, orderDisc: t.orderDisc, total: t.total, vat: t.vat, net: t.net,
       payments: pays, tendered: tend, change: tend - cash, taxInvoice, demo: st.demo || undefined,

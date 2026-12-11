@@ -18,6 +18,8 @@ export interface Product {
 export interface SaleLine {
   pid: string; name: string; unit: Unit; vat: VatCat; price: number; qty: number;
   disc: number; gross: number; vatAmt: number; cost: number; // cost = total cost of the line (halalas)
+  /** added from the suggestions shown before payment */
+  sug?: boolean;
 }
 /** sm/sf = Saudi male/female, nm/nf = non-Saudi male/female */
 export type Seg = 'sm' | 'sf' | 'nm' | 'nf';
@@ -78,6 +80,8 @@ export interface Settings {
   footer: string; returnPolicy: string; receiptWidth: 58 | 80;
   /** print the return and exchange policy on receipts (off unless switched on) */
   returnPolicyOn?: boolean;
+  /** suggest products to the customer before payment (on unless switched off) */
+  suggestOff?: boolean;
   maxCashierDiscPct: number;
   scale: { enabled: boolean; prefix: string; pluLen: number; valLen: number; mode: 'weight' | 'price' };
   categories: string[];

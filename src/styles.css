@@ -451,3 +451,12 @@ button.printer-chip { font: inherit; font-size: 13px; font-weight: 700; cursor: 
 .ne-main .pay-sec .field { margin-top: 10px }
 @media (min-width: 700px) { .numentry.no-pad { grid-template-columns: 1fr } }
 @media (max-height: 640px) { .pay-methods .pm { min-height: 48px; font-size: 16px } }
+
+/* ---------- suggestions before payment ---------- */
+.sug-lead { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-weight: 700; color: var(--ink) } .sug-lead .ic { color: #D97706 }
+.sug-list { display: flex; flex-direction: column; gap: 8px }
+.sug { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface) }
+.sug.added { border-color: var(--good); background: var(--good-soft) }
+.sug-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0 }
+.sug-txt b { font-size: 17px } .sug-txt .num { font-weight: 700; color: var(--ink) } .sug-txt small { color: var(--muted); font-size: 12.5px }
+.sug .btn { flex: none; min-height: 48px; min-width: 110px }

@@ -25,6 +25,16 @@ export function ReportsScreen() {
     return Array.from(m.entries()).sort((a, b) => b[1] - a[1]).slice(0, 20);
   }, [s.getVersion(), from, to]);
   const low = s.activeProducts.filter((p) => p.minStock !== undefined && s.stock(p.id) <= p.minStock);
+  // what the suggestions shown before payment brought in
+  const sug = useMemo(() => {
+    let amount = 0, items = 0, invoices = 0;
+    for (const x of s.data.sales) {
+      if (x.bizDate < from || x.bizDate > to) continue;
+      const l = x.lines.filter((y) => y.sug); if (!l.length) continue;
+      invoices++; items += l.length; amount += l.reduce((a, y) => a + y.gross, 0);
+    }
+    return { amount, items, invoices };
+  }, [s.getVersion(), from, to]); // eslint-disable-line react-hooks/exhaustive-deps
   const dr = r.journal.reduce((a, j) => a + j.debit, 0), cr = r.journal.reduce((a, j) => a + j.credit, 0);
   const st = s.repo.status();
 
@@ -43,6 +53,7 @@ export function ReportsScreen() {
         <Stat label="ضريبة المخرجات" value={sar(r.vat)} />
         <Stat label="تكلفة المبيعات" value={sar(r.cogs)} />
         <Stat label="متوسط الفاتورة" value={sar(r.avgBasket)} />
+        <Stat label="مبيعات من الاقتراحات" value={sar(sug.amount)} sub={sug.items ? `${sug.items} صنف في ${sug.invoices} فاتورة` : 'لم يُضف شيء من الاقتراحات بعد'} tone={sug.amount > 0 ? 'good' : undefined} />
         <Stat label="الخصومات" value={sar(r.discounts)} />
         <Stat label="فروقات الصندوق" value={sar(r.shiftVariance)} tone={r.shiftVariance === 0 ? undefined : 'bad'} />
       </div>
