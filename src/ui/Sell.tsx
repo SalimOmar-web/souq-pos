@@ -265,46 +265,73 @@ const ProductGrid = memo(function ProductGrid({ shown, any, onTap }: { shown: Pr
 });
 
 /**
- * Arrange mode: drag a tile by its handle to a new place, star it to pin it to «المفضلة».
- * Arrow keys on the handle move a tile one place.
+ * Arrange mode. Two products swap places, nothing else moves:
+ * drag one by its handle onto another, or tap one and then tap the other.
+ * Star pins a product to «المفضلة». Arrow keys on the handle swap with the neighbour.
  */
 function ArrangeGrid({ items, onSave, onCancel }: { items: Product[]; onSave: (ids: string[], favs: Record<string, boolean>) => void; onCancel: () => void }) {
   const [order, setOrder] = useState(items);
   const [favs, setFavs] = useState<Record<string, boolean>>({});
-  const [dragId, setDragId] = useState<string | null>(null);
+  const [pick, setPick] = useState<string | null>(null); // tapped first, waiting for the second tap
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number; moved: boolean } | null>(null);
+  const [over, setOver] = useState<string | null>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const lastY = useRef(0);
   const isFav = (p: Product) => favs[p.id] ?? !!p.fav;
-  const moveTo = (id: string, to: number) => setOrder((o) => {
-    const from = o.findIndex((p) => p.id === id); if (from < 0 || to < 0 || to >= o.length || to === from) return o;
-    const n = [...o]; const [m] = n.splice(from, 1); n.splice(to, 0, m); return n;
+  const swap = (a: string, b: string) => setOrder((o) => {
+    const i = o.findIndex((p) => p.id === a), j = o.findIndex((p) => p.id === b);
+    if (i < 0 || j < 0 || i === j) return o;
+    const n = [...o]; [n[i], n[j]] = [n[j], n[i]]; return n;
   });
-  const onMove = (e: React.PointerEvent) => {
-    if (!dragId) return;
-    const g = grid.current;
-    if (g) { const r = g.getBoundingClientRect(); if (e.clientY < r.top + 56) g.scrollTop -= 16; else if (e.clientY > r.bottom - 56) g.scrollTop += 16; }
-    const over = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest('[data-pid]')?.getAttribute('data-pid');
-    if (over && over !== dragId) moveTo(dragId, order.findIndex((p) => p.id === over));
+  const tapTile = (id: string) => {
+    if (!pick) return setPick(id);
+    if (pick !== id) swap(pick, id);
+    setPick(null);
   };
-  const end = () => setDragId(null);
+  const tileAt = (x: number, y: number) => (document.elementFromPoint(x, y) as HTMLElement | null)?.closest('[data-pid]')?.getAttribute('data-pid') || null;
+  const onMove = (e: React.PointerEvent) => {
+    if (!drag) return;
+    const moved = drag.moved || Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 8;
+    if (moved !== drag.moved) setDrag({ ...drag, moved });
+    if (!moved) return;
+    // scroll only when the finger is moving towards the top or bottom edge, not merely starting near it
+    const g = grid.current; const dy = e.clientY - lastY.current; lastY.current = e.clientY;
+    if (g) { const r = g.getBoundingClientRect(); if (dy < 0 && e.clientY < r.top + 36) g.scrollTop -= 16; else if (dy > 0 && e.clientY > r.bottom - 36) g.scrollTop += 16; }
+    const t = tileAt(e.clientX, e.clientY);
+    setOver(t && t !== drag.id ? t : null);
+  };
+  const onUp = (e: React.PointerEvent) => {
+    if (drag) {
+      // the tile under the finger when it is lifted (not the last one highlighted: that may lag behind)
+      const moved = drag.moved || Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 8;
+      const target = moved ? tileAt(e.clientX, e.clientY) : null;
+      if (moved) { if (target && target !== drag.id) swap(drag.id, target); setPick(null); }
+      else tapTile(drag.id); // a tap on the handle counts as a tap on the tile
+    }
+    setDrag(null); setOver(null);
+  };
   const changed = order.some((p, i) => p.id !== items[i]?.id) || Object.keys(favs).length > 0;
   return (
     <>
       <div className="arrange-bar" role="status">
-        <span>اسحب <GripVertical className="ic" aria-hidden /> لتغيير مكان الصنف، واضغط <Star className="ic" aria-hidden /> لإضافته إلى المفضلة</span>
+        <span>{pick ? <>اضغط المكان الجديد لـ «{order.find((p) => p.id === pick)?.name}» — سيتبادل الصنفان المكان</>
+          : <>اضغط صنفاً ثم صنفاً آخر ليتبادلا المكان (أو اسحب <GripVertical className="ic" aria-hidden /> إليه) · <Star className="ic" aria-hidden /> للمفضلة</>}</span>
         <span className="row gap">
           <button className="btn ghost" onClick={onCancel}>إلغاء</button>
           <button className="btn primary" disabled={!changed} onClick={() => onSave(order.map((p) => p.id), favs)}>حفظ الترتيب</button>
         </span>
       </div>
-      <div className="grid arranging" ref={grid} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end}>
+      <div className="grid arranging" ref={grid} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { setDrag(null); setOver(null); }}>
         {order.map((p, i) => (
-          <div key={p.id} data-pid={p.id} className={'tile' + (p.unit === 'kg' ? ' kg' : '') + (dragId === p.id ? ' dragging' : '')}>
+          <div key={p.id} data-pid={p.id} role="button" tabIndex={-1} onClick={() => tapTile(p.id)}
+            className={'tile' + (p.unit === 'kg' ? ' kg' : '') + (drag?.moved && drag.id === p.id ? ' dragging' : '') + (over === p.id ? ' drop' : '') + (pick === p.id ? ' picked' : '')}>
             <button className="t-grip" aria-label={`نقل ${p.name} (الموضع ${i + 1})`}
-              onPointerDown={(e) => { e.preventDefault(); try { grid.current?.setPointerCapture(e.pointerId); } catch { /* capture is optional */ } setDragId(p.id); }}
-              onKeyDown={(e) => { const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? 1 : 0; if (d) { e.preventDefault(); moveTo(p.id, i + d); } }}>
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); try { grid.current?.setPointerCapture(e.pointerId); } catch { /* capture is optional */ } lastY.current = e.clientY; setDrag({ id: p.id, x: e.clientX, y: e.clientY, moved: false }); }}
+              onKeyDown={(e) => { const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? 1 : 0; const nb = order[i + d]; if (d && nb) { e.preventDefault(); swap(p.id, nb.id); } }}>
               <GripVertical aria-hidden />
             </button>
-            <button className={'t-star' + (isFav(p) ? ' on' : '')} aria-pressed={isFav(p)} aria-label={`المفضلة: ${p.name}`} onClick={() => setFavs((f) => ({ ...f, [p.id]: !isFav(p) }))}><Star aria-hidden /></button>
+            <button className={'t-star' + (isFav(p) ? ' on' : '')} aria-pressed={isFav(p)} aria-label={`المفضلة: ${p.name}`} onClick={(e) => { e.stopPropagation(); setFavs((f) => ({ ...f, [p.id]: !isFav(p) })); }}><Star aria-hidden /></button>
             <span className="t-name">{p.name}</span>
             <span className="t-price num">{fmt(p.price)}<small>{p.unit === 'kg' ? ' / كغ' : ''}</small></span>
           </div>
