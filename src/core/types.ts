@@ -11,6 +11,8 @@ export interface Product {
   barcodes: string[]; sku?: string; plu?: string; vat: VatCat;
   minStock?: number; // milli
   fav?: boolean; active: boolean; updatedAt: number;
+  /** place on the sale screen, set by «ترتيب الأصناف»; lower comes first */
+  pos?: number;
 }
 
 export interface SaleLine {

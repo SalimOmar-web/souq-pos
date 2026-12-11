@@ -15,6 +15,8 @@ export const newCart = (): Cart => ({ id: uid(), lines: [], orderDisc: 0 });
 
 const ROLE_RANK: Record<Role, number> = { staff: 0, cashier: 1, supervisor: 2, owner: 3 };
 export const roleAtLeast = (r: Role, min: Role) => ROLE_RANK[r] >= ROLE_RANK[min];
+/** sale-screen order: arranged products first, in their arranged order; the rest keep their order */
+export const byPos = (a: Product, b: Product) => (a.pos ?? 1e9) - (b.pos ?? 1e9);
 export const CARD_METHODS: PayMethod[] = ['mada', 'visa', 'mc', 'applepay', 'other'];
 
 export class PosError extends Error {}
@@ -174,6 +176,27 @@ export class PosStore {
     const next: Settings = { ...this.settings, categories: [...this.settings.categories, n] };
     await this.write([['settings', { ...next, id: 'main' }]]);
     return n;
+  }
+
+  /**
+   * Saves a new order (and favourites) for the products shown on the sale screen. `ids` is the new order of
+   * the products that were on screen; they take the places those products held, every other product keeps its place.
+   */
+  async arrangeProducts(ids: string[], favs: Record<string, boolean> = {}) {
+    this.require('supervisor');
+    const all = [...this.activeProducts].sort(byPos);
+    const index = new Map(all.map((p, i) => [p.id, i]));
+    const moved = ids.filter((id) => index.has(id));
+    const slots = moved.map((id) => index.get(id)!).sort((a, b) => a - b);
+    const next = [...all];
+    moved.forEach((id, k) => { next[slots[k]] = all[index.get(id)!]; });
+    const now = this.now(); const items: [Coll, Product][] = [];
+    next.forEach((p, i) => {
+      const fav = Object.prototype.hasOwnProperty.call(favs, p.id) ? favs[p.id] : p.fav;
+      if (p.pos !== i || !!fav !== !!p.fav) items.push(['products', { ...p, pos: i, fav, updatedAt: now }]);
+    });
+    if (items.length) await this.write(items);
+    return items.length;
   }
 
   async saveSettings(patch: Partial<Settings>) {

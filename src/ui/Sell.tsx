@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Banknote, CreditCard, History, Minus, Pause, Plus, ScanBarcode, Search, ShoppingCart, Trash2, X } from 'lucide-react';
+import { Banknote, CreditCard, GripVertical, History, LayoutGrid, Minus, Pause, Plus, ScanBarcode, Search, ShoppingCart, Star, Trash2, X } from 'lucide-react';
 import { fmt, fmtQty, lineAmount, roundHalfUp, sar, toH } from '../core/money';
-import { newCart, roleAtLeast } from '../core/store';
+import { byPos, newCart, roleAtLeast } from '../core/store';
 import type { Cart, CartLine } from '../core/store';
 import type { AgeBand, PayMethod, Payment, Product, Sale, Seg } from '../core/types';
 import { normAr, normDigits, uid } from '../core/util';
@@ -46,7 +46,9 @@ export function Sell() {
 
   const priced = useMemo(() => { try { return s.priceCart(cart); } catch { return null; } }, [cart, s, s.getVersion()]);
   const v = s.getVersion();
-  const products = useMemo(() => s.activeProducts, [s, v]);
+  const products = useMemo(() => [...s.activeProducts].sort(byPos), [s, v]);
+  const [arranging, setArranging] = useState(false);
+  const canArrange = !!s.user && roleAtLeast(s.user.role, 'supervisor');
   const hasFav = products.some((p) => p.fav);
   const shown = useMemo(() => {
     const n = normAr(dq);
@@ -181,10 +183,13 @@ export function Sell() {
           </div>
           <button className="icon-btn big" onClick={async () => { const c = await scanBarcode(); if (c) handleCode(c); }} aria-label="مسح بالكاميرا"><ScanBarcode className="ic" aria-hidden /></button>
         </div>
-        <div className="chips scroll" role="tablist">
-          {cats.map((c) => <button key={c} role="tab" aria-selected={cat === c && !dq} className={'chip' + (cat === c && !dq ? ' on' : '')} onClick={() => { setCat(c); setQ(''); }}>{c === '★' ? (hasFav ? 'المفضلة' : 'الكل') : c === '*' ? 'كل الأصناف' : c}</button>)}
+        <div className={'chips scroll' + (arranging ? ' locked' : '')} role="tablist">
+          {cats.map((c) => <button key={c} role="tab" disabled={arranging} aria-selected={cat === c && !dq} className={'chip' + (cat === c && !dq ? ' on' : '')} onClick={() => { setCat(c); setQ(''); }}>{c === '★' ? (hasFav ? 'المفضلة' : 'الكل') : c === '*' ? 'كل الأصناف' : c}</button>)}
+          {canArrange && !arranging && shown.length > 1 && <button className="chip arrange" onClick={() => { setQ(''); setArranging(true); }}><LayoutGrid className="ic" aria-hidden />ترتيب الأصناف</button>}
         </div>
-        <ProductGrid shown={shown} any={products.length > 0} v={v} onTap={tapProduct} />
+        {arranging
+          ? <ArrangeGrid key={cat} items={shown} onCancel={() => setArranging(false)} onSave={async (ids, favs) => { if ((await attempt(() => s.arrangeProducts(ids, favs), 'تم حفظ الترتيب')) !== undefined) setArranging(false); }} />
+          : <ProductGrid shown={shown} any={products.length > 0} v={v} onTap={tapProduct} />}
       </section>
 
       <button className="cart-bar" onClick={() => setSheet(true)} disabled={!count}>
@@ -258,6 +263,56 @@ const ProductGrid = memo(function ProductGrid({ shown, any, onTap }: { shown: Pr
     </div>
   );
 });
+
+/**
+ * Arrange mode: drag a tile by its handle to a new place, star it to pin it to «المفضلة».
+ * Arrow keys on the handle move a tile one place.
+ */
+function ArrangeGrid({ items, onSave, onCancel }: { items: Product[]; onSave: (ids: string[], favs: Record<string, boolean>) => void; onCancel: () => void }) {
+  const [order, setOrder] = useState(items);
+  const [favs, setFavs] = useState<Record<string, boolean>>({});
+  const [dragId, setDragId] = useState<string | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const isFav = (p: Product) => favs[p.id] ?? !!p.fav;
+  const moveTo = (id: string, to: number) => setOrder((o) => {
+    const from = o.findIndex((p) => p.id === id); if (from < 0 || to < 0 || to >= o.length || to === from) return o;
+    const n = [...o]; const [m] = n.splice(from, 1); n.splice(to, 0, m); return n;
+  });
+  const onMove = (e: React.PointerEvent) => {
+    if (!dragId) return;
+    const g = grid.current;
+    if (g) { const r = g.getBoundingClientRect(); if (e.clientY < r.top + 56) g.scrollTop -= 16; else if (e.clientY > r.bottom - 56) g.scrollTop += 16; }
+    const over = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest('[data-pid]')?.getAttribute('data-pid');
+    if (over && over !== dragId) moveTo(dragId, order.findIndex((p) => p.id === over));
+  };
+  const end = () => setDragId(null);
+  const changed = order.some((p, i) => p.id !== items[i]?.id) || Object.keys(favs).length > 0;
+  return (
+    <>
+      <div className="arrange-bar" role="status">
+        <span>اسحب <GripVertical className="ic" aria-hidden /> لتغيير مكان الصنف، واضغط <Star className="ic" aria-hidden /> لإضافته إلى المفضلة</span>
+        <span className="row gap">
+          <button className="btn ghost" onClick={onCancel}>إلغاء</button>
+          <button className="btn primary" disabled={!changed} onClick={() => onSave(order.map((p) => p.id), favs)}>حفظ الترتيب</button>
+        </span>
+      </div>
+      <div className="grid arranging" ref={grid} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end}>
+        {order.map((p, i) => (
+          <div key={p.id} data-pid={p.id} className={'tile' + (p.unit === 'kg' ? ' kg' : '') + (dragId === p.id ? ' dragging' : '')}>
+            <button className="t-grip" aria-label={`نقل ${p.name} (الموضع ${i + 1})`}
+              onPointerDown={(e) => { e.preventDefault(); try { grid.current?.setPointerCapture(e.pointerId); } catch { /* capture is optional */ } setDragId(p.id); }}
+              onKeyDown={(e) => { const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? 1 : 0; if (d) { e.preventDefault(); moveTo(p.id, i + d); } }}>
+              <GripVertical aria-hidden />
+            </button>
+            <button className={'t-star' + (isFav(p) ? ' on' : '')} aria-pressed={isFav(p)} aria-label={`المفضلة: ${p.name}`} onClick={() => setFavs((f) => ({ ...f, [p.id]: !isFav(p) }))}><Star aria-hidden /></button>
+            <span className="t-name">{p.name}</span>
+            <span className="t-price num">{fmt(p.price)}<small>{p.unit === 'kg' ? ' / كغ' : ''}</small></span>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
 
 /** Sale done: change to give, receipt, print. Enter or the next scan starts a new sale. */
 function DoneDlg({ sale, close }: { sale: Sale; close: (next?: string) => void }) {

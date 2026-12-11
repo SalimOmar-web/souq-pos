@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyData, type Repo } from '../src/core/repo';
-import { PosStore, newCart } from '../src/core/store';
+import { PosStore, byPos, newCart } from '../src/core/store';
 import type { DataSet, Product } from '../src/core/types';
 
 /** behaves like the on-device database: no live snapshot, writes land in the store's own arrays */
@@ -78,5 +78,23 @@ describe('categories', () => {
     const cashier = await s.saveUser({ id: 'c1', name: 'كاشير', role: 'cashier', active: true }, '5678');
     s.logout(); await s.login(cashier.id, '5678');
     await expect(s.addCategory('هدايا')).rejects.toThrow();
+  });
+});
+
+describe('sale screen arrangement', () => {
+  it('moves the arranged products into the places they held; others keep theirs; favourites saved', async () => {
+    let t = Date.UTC(2026, 11, 11, 6, 0, 0);
+    const s = await new PosStore(new LocalLike(), 'A', () => (t += 1000)).init();
+    await s.setup({ storeName: 'محمصة', vatNo: '310122393500003' }, { name: 'م', pin: '1234' });
+    const mk = (id: string, category: string): Product => ({ id, name: id, category, unit: 'pc', price: 1000, cost: 500, barcodes: [], vat: 'S', active: true, updatedAt: 0 });
+    for (const [id, c] of [['a', 'x'], ['b', 'y'], ['c', 'x'], ['d', 'y'], ['e', 'x']]) await s.saveProduct(mk(id, c));
+    const order = () => [...s.activeProducts].sort(byPos).map((p) => p.id).join('');
+    expect(order()).toBe('abcde');
+    // arrange only category x (a, c, e) as e, a, c and star c
+    await s.arrangeProducts(['e', 'a', 'c'], { c: true });
+    expect(order()).toBe('ebadc');
+    expect(s.data.products.find((p) => p.id === 'c')!.fav).toBe(true);
+    // nothing changed → nothing written
+    expect(await s.arrangeProducts(['e', 'a', 'c'])).toBe(0);
   });
 });
