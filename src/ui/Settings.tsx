@@ -38,7 +38,8 @@ export function SettingsScreen() {
           <Field group label="عرض الإيصال"><div className="seg"><button className={f.receiptWidth === 80 ? 'on' : ''} onClick={() => set('receiptWidth', 80)}>80 مم</button><button className={f.receiptWidth === 58 ? 'on' : ''} onClick={() => set('receiptWidth', 58)}>58 مم</button></div></Field>
           <Field label="أقصى خصم للكاشير بدون اعتماد (%)"><input className="num" inputMode="decimal" value={String(f.maxCashierDiscPct)} onChange={(e) => set('maxCashierDiscPct', Number(normDigits(e.target.value)) || 0)} /></Field>
           <Field label="تذييل الفاتورة"><input value={f.footer} onChange={(e) => set('footer', e.target.value)} /></Field>
-          <Field label="سياسة الاستبدال والاسترجاع (تظهر على الفاتورة)"><textarea rows={2} value={f.returnPolicy} onChange={(e) => set('returnPolicy', e.target.value)} /></Field>
+          <label className="check"><input type="checkbox" checked={!!f.returnPolicyOn} onChange={(e) => set('returnPolicyOn', e.target.checked)} /> طباعة سياسة الاستبدال والاسترجاع على الفاتورة</label>
+          {f.returnPolicyOn && <Field label="سياسة الاستبدال والاسترجاع (تظهر على الفاتورة)"><textarea rows={2} value={f.returnPolicy} onChange={(e) => set('returnPolicy', e.target.value)} /></Field>}
           <Field label="الفئات (افصل بفاصلة)"><input value={cats} onChange={(e) => setCats(e.target.value)} /></Field>
         </div>
         <h3>باركود الميزان</h3>
@@ -147,7 +148,7 @@ function Compliance() {
         <tr><td>إشعار دائن مرتبط بالفاتورة الأصلية للمرتجع، ومنع تعديل أو حذف الفواتير الصادرة</td><td className="pos">مفعّل</td></tr>
         <tr><td><b>المرحلة الثانية (الربط مع منصة فاتورة):</b> XML بصيغة UBL، ختم تشفيري، شهادة CSID، الإبلاغ خلال 24 ساعة</td><td className="neg">غير متوفر في هذا الإصدار</td></tr>
         <tr><td>الموجة 25: كل من تجاوزت إيراداته الخاضعة 187,500 ريال في 2022–2025 يلزمه الربط بحلول 1 فبراير 2027</td><td className="warn">تحقّق من إشعار الهيئة لمنشأتك</td></tr>
-        <tr><td>عرض سياسة الاستبدال والاسترجاع على الفاتورة</td><td className="pos">{st.returnPolicy ? 'مفعّل' : 'أضفها في الإعدادات'}</td></tr>
+        <tr><td>عرض سياسة الاستبدال والاسترجاع على الفاتورة</td>{st.returnPolicyOn && st.returnPolicy ? <td className="pos">مفعّل</td> : <td className="warn">غير مفعّل — وزارة التجارة تُلزم المتجر بسياسة استبدال واسترجاع واضحة للعميل</td>}</tr>
         <tr><td>بيانات العملاء: البيع بدون اسم أو جوال افتراضياً (تقليل البيانات الشخصية)</td><td className="pos">مفعّل</td></tr>
         <tr><td>الدفع بالبطاقة: جهاز مستقل، يُسجَّل رقم الموافقة فقط — لا تُجمع أرقام البطاقات</td><td className="pos">مفعّل</td></tr>
       </tbody></table>

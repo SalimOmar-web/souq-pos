@@ -50,7 +50,7 @@ export function SaleReceipt({ sale, st, copy }: { sale: Sale; st: Settings; copy
       {sale.payments.map((p, i) => <Row key={i} k={METHOD_LABEL[p.method] + (p.approval ? ` (${p.approval})` : '')} v={fmt(p.amount)} />)}
       {cash > 0 && <><Row k="المدفوع نقداً" v={fmt(sale.tendered)} /><Row k="الباقي" v={fmt(sale.change)} /></>}
       {st.footer && <p className="r-foot">{st.footer}</p>}
-      {st.returnPolicy && <p className="r-policy">{st.returnPolicy}</p>}
+      {st.returnPolicyOn && st.returnPolicy && <p className="r-policy">{st.returnPolicy}</p>}
       {sale.qr && <div className="r-qr"><QrSvg text={sale.qr} /></div>}
     </div>
   );

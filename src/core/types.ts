@@ -74,6 +74,8 @@ export interface Settings {
   storeName: string; storeNameEn: string; vatNo: string; crNo: string; address: string; phone: string;
   vatRegistered: boolean; vatRate: number; // basis points
   footer: string; returnPolicy: string; receiptWidth: 58 | 80;
+  /** print the return and exchange policy on receipts (off unless switched on) */
+  returnPolicyOn?: boolean;
   maxCashierDiscPct: number;
   scale: { enabled: boolean; prefix: string; pluLen: number; valLen: number; mode: 'weight' | 'price' };
   categories: string[];
