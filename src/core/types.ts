@@ -13,6 +13,8 @@ export interface Product {
   fav?: boolean; active: boolean; updatedAt: number;
   /** place on the sale screen, set by «ترتيب الأصناف»; lower comes first */
   pos?: number;
+  /** used to make the shop's own products and never sold at the till: an ingredient, or packaging (bag, sticker, printing) */
+  kind?: 'material' | 'packaging';
 }
 
 export interface SaleLine {
@@ -45,7 +47,9 @@ export interface Shift {
   cardSettled?: number; cardExpected?: number;
 }
 export interface CashMove { id: string; shiftId: string; ts: number; bizDate: string; kind: 'in' | 'out'; amount: number; reason: string; userId: string; userName: string }
-export type MoveType = 'opening' | 'purchase' | 'count' | 'adjust' | 'waste' | 'transfer_out' | 'transfer_in';
+export type MoveType = 'opening' | 'purchase' | 'count' | 'adjust' | 'waste' | 'transfer_out' | 'transfer_in'
+  /** materials used by a production batch (negative), and what the batch made (positive) */
+  | 'prod_out' | 'prod_in';
 export interface Movement {
   id: string; pid: string; ts: number; bizDate: string; qty: number; type: MoveType;
   unitCost: number; ref?: string; reason?: string; userId: string; userName: string;
@@ -54,6 +58,8 @@ export interface Purchase {
   id: string; no: string; supplier: string; invoiceRef?: string; ts: number; bizDate: string;
   lines: { pid: string; name: string; qty: number; unitCost: number }[]; total: number; vatInput: number;
   paidBy: 'cash' | 'bank' | 'credit'; userId: string; userName: string;
+  /** shipping, customs, printing plates, design…: spread over the lines by value and included in their unit cost and in `total` */
+  extra?: number;
 }
 export interface ScanEvent { id: string; ts: number; device: string; userId: string; flow: 'sale' | 'count' | 'lookup'; code: string; pid?: string; cart?: string }
 export interface User {
@@ -88,13 +94,42 @@ export interface Settings {
   attendance: AttendanceSettings;
 }
 
+/** How the shop makes one of its products. Quantities are milli-units, like stock. */
+export interface RecipeLine {
+  pid: string;
+  /** ingredients: quantity for one batch. packaging (`pack`): quantity for each unit made (each bag, or each kg) */
+  qty: number; pack?: boolean;
+}
+export interface RecipeCost { name: string; amount: number; per: 'batch' | 'unit' } // halalas, excl. VAT
+export interface Recipe {
+  id: string; pid: string; // the product it makes
+  out: number; // milli-units one batch makes (20 bags = 20000; 5 kg = 5000)
+  lines: RecipeLine[]; costs: RecipeCost[]; steps: string[];
+  shelfDays?: number; note?: string; active: boolean; updatedAt: number;
+}
+export interface BatchUse { pid: string; name: string; unit: Unit; qty: number; unitCost: number; cost: number; pack?: boolean }
+export interface BatchStep { name: string; at?: number; by?: string }
+/** One production run. Open while it is being made; stock changes only when it is finished. */
+export interface Batch {
+  id: string; no: string; // lot number printed on the bags, e.g. L261214-1
+  recipeId: string; pid: string; name: string; unit: Unit;
+  status: 'open' | 'done' | 'void';
+  startedAt: number; ts: number; bizDate: string; // ts/bizDate: when finished (when started while open)
+  plan: number; out: number; // milli-units planned / made
+  use: BatchUse[]; costs: { name: string; amount: number }[];
+  cost: number; unitCost: number; // total halalas; per whole unit (per bag / per kg)
+  expiry?: string; steps: BatchStep[]; note?: string;
+  userId: string; userName: string; doneBy?: string;
+  voidBy?: string; voidReason?: string; voidAt?: number;
+}
+
 export interface DataSet {
   settings: Settings[]; users: User[]; products: Product[]; sales: Sale[]; refunds: Refund[];
   shifts: Shift[]; cashMoves: CashMove[]; movements: Movement[]; purchases: Purchase[]; scans: ScanEvent[];
-  attendance: Punch[]; photos: PunchPhoto[];
+  attendance: Punch[]; photos: PunchPhoto[]; recipes: Recipe[]; batches: Batch[];
 }
 export type Coll = keyof DataSet;
-export const COLLS: Coll[] = ['settings', 'users', 'products', 'sales', 'refunds', 'shifts', 'cashMoves', 'movements', 'purchases', 'scans', 'attendance', 'photos'];
+export const COLLS: Coll[] = ['settings', 'users', 'products', 'sales', 'refunds', 'shifts', 'cashMoves', 'movements', 'purchases', 'scans', 'attendance', 'photos', 'recipes', 'batches'];
 /** append-only, high-volume collections: stored in per-device, per-day buckets in the cloud edition */
 export const BUCKETED: Coll[] = ['sales', 'refunds', 'cashMoves', 'movements', 'scans', 'attendance'];
 

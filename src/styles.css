@@ -460,3 +460,65 @@ button.printer-chip { font: inherit; font-size: 13px; font-weight: 700; cursor: 
 .sug-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0 }
 .sug-txt b { font-size: 17px } .sug-txt .num { font-weight: 700; color: var(--ink) } .sug-txt small { color: var(--muted); font-size: 12.5px }
 .sug .btn { flex: none; min-height: 48px; min-width: 110px }
+
+/* ---------- production ---------- */
+.tabs-seg { margin-bottom: 4px; max-width: 100% }
+.tabs-seg button { display: inline-flex; align-items: center; gap: 6px }
+.count-pill.bad { background: var(--bad-soft); color: var(--bad) }
+.row.between { justify-content: space-between; align-items: center; margin: 8px 0 }
+.start-here .sec { display: flex; align-items: center; gap: 8px }
+.steps-list { margin: 0; padding-inline-start: 22px; display: flex; flex-direction: column; gap: 14px }
+.steps-list li b { display: block; font-size: 16px } .steps-list li .muted { display: block; margin: 2px 0 8px }
+.recipe-card .rc-h, .run-card .rc-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap }
+.rc-h h2, .rc-h h3 { margin: 0 0 4px }
+.rc-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px 18px; flex-wrap: wrap; margin-top: 10px; font-size: 14px }
+.price-help { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.price-help input { width: 64px; min-height: 40px; padding: 6px 8px; text-align: center }
+.split { margin: 6px 0 12px }
+.split-bar { display: flex; gap: 2px; height: 14px; border-radius: 4px; overflow: hidden; background: var(--surface) }
+.split-bar i { display: block; height: 100%; min-width: 3px }
+.split .c0 { background: light-dark(#257de0, #338ced) } .split .c1 { background: light-dark(#f47230, #e76624) } .split .c2 { background: light-dark(#00b894, #00a888) }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 6px; font-size: 13px; color: var(--muted) }
+.legend span { display: inline-flex; align-items: center; gap: 6px } .legend b { color: var(--ink) }
+.legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block }
+.cost-tbl td:first-child .pill { margin-inline-start: 6px }
+.rec-sec { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 2px }
+.rec-sec .sec { margin: 12px 0 2px } .rec-sec > .hint { margin: 0 0 8px }
+.rec-line { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(150px, 1fr) minmax(70px, auto) 44px; gap: 8px; align-items: center; margin-bottom: 8px }
+.rec-line.cost { grid-template-columns: minmax(0, 1.4fr) minmax(90px, .8fr) minmax(110px, .8fr) 44px }
+.rec-line.cost2 { grid-template-columns: minmax(0, 1.6fr) minmax(110px, 1fr) 44px }
+.rec-name { font-weight: 600 }
+.rec-cost { font-size: 13px; text-align: end; white-space: nowrap }
+.rec-sum { margin-inline-end: auto; font-size: 14px; color: var(--muted) } .rec-sum b { color: var(--ink) }
+.qty-in { display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: 4px }
+.qty-in select { padding-inline: 8px }
+.qty-u { display: grid; place-items: center; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface2); color: var(--muted); font-size: 14px; font-weight: 600 }
+.chips.wrap { flex-wrap: wrap }
+.step-chip { display: inline-flex; align-items: center; gap: 4px; cursor: default; color: var(--ink); padding-inline-end: 6px }
+.chip-x { border: 0; background: transparent; color: var(--muted); width: 32px; height: 32px; border-radius: 99px; cursor: pointer; display: inline-grid; place-items: center }
+.chip-x:hover { background: var(--surface2) } .chip-x .ic { width: 16px; height: 16px }
+.progress { height: 8px; border-radius: 99px; background: var(--surface2); border: 1px solid var(--line); overflow: hidden; margin: 12px 0 10px }
+.progress i { display: block; height: 100%; background: var(--good); border-radius: 99px; transition: width .2s }
+.run-steps { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px }
+.run-step { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 64px; padding: 10px 12px; border-radius: var(--r); border: 1px dashed var(--line-strong); background: var(--surface); cursor: pointer; text-align: start; color: var(--ink) }
+.run-step .rs-n { width: 24px; height: 24px; border-radius: 99px; display: inline-grid; place-items: center; font-size: 13px; font-weight: 700; background: var(--surface2); color: var(--muted) }
+.run-step.on { border-style: solid; border-color: transparent; background: var(--good-soft) }
+.run-step.on .rs-n { background: var(--good); color: var(--surface) } .run-step.on .rs-n .ic { width: 16px; height: 16px }
+.run-step small { color: var(--muted); font-size: 12px }
+.tbl tr.void-row td { color: var(--subtle) }
+.tbl tr.void-row td .pill { margin-inline-start: 6px }
+.note.bad-note { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 35%, transparent) }
+.note .ic { flex: none }
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0 0 12px }
+dl.kv dt { color: var(--muted); font-weight: 600; font-size: 14px } dl.kv dd { margin: 0 }
+.step-log { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px }
+.quick-tbl td { padding: 6px }
+.quick-tbl input:not([type=checkbox]) { min-height: 40px }
+.quick-tbl input[type=checkbox] { width: 22px; height: 22px }
+.bar-row.trend { grid-template-columns: 96px 1fr 84px }
+@media (max-width: 600px) {
+  .rec-line, .rec-line.cost { grid-template-columns: 1fr 1fr 44px }
+  .rec-line > select, .rec-line > .rec-name, .rec-line.cost > input:first-child { grid-column: 1 / -1 }
+  .rec-line .rec-cost { text-align: start }
+  dl.kv { grid-template-columns: 1fr } dl.kv dd { margin-bottom: 6px }
+}

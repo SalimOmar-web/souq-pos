@@ -49,7 +49,7 @@ export function Sell() {
 
   const priced = useMemo(() => { try { return s.priceCart(cart); } catch { return null; } }, [cart, s, s.getVersion()]);
   const v = s.getVersion();
-  const products = useMemo(() => [...s.activeProducts].sort(byPos), [s, v]);
+  const products = useMemo(() => [...s.saleProducts].sort(byPos), [s, v]);
   const [arranging, setArranging] = useState(false);
   const canArrange = !!s.user && roleAtLeast(s.user.role, 'supervisor');
   const hasFav = products.some((p) => p.fav);

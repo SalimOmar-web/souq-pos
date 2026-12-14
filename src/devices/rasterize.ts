@@ -67,8 +67,10 @@ export async function rasterizeElement(el: HTMLElement, dots: number): Promise<{
     for (const m of n.data.matchAll(/\S+/g)) {
       range.setStart(n, m.index!); range.setEnd(n, m.index! + m[0].length);
       const rects = range.getClientRects(); if (!rects.length) continue;
-      const r = rects[0];
-      ctx.fillText(m[0], X(r.left + r.width / 2), Y(r.top + r.height / 2));
+      // a word mixing digits and Arabic letters ("250غ") is laid out as two runs: centre it on both together
+      const r = rects[0]; let left = r.left, right = r.right;
+      for (let k = 1; k < rects.length; k++) if (Math.abs(rects[k].top - r.top) < r.height / 2) { left = Math.min(left, rects[k].left); right = Math.max(right, rects[k].right); }
+      ctx.fillText(m[0], X((left + right) / 2), Y(r.top + r.height / 2));
     }
   }
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height);

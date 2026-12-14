@@ -27,6 +27,8 @@ export const ACCOUNTS = {
   vatIn: '1300 ضريبة المدخلات', payable: '2010 الموردون', vatOut: '2200 ضريبة المخرجات', owner: '3010 جاري المالك',
   sales: '4010 المبيعات', returns: '4020 مردودات المبيعات', cogs: '5010 تكلفة البضاعة المباعة',
   waste: '5020 التالف وفروقات الجرد', expense: '5100 مصروفات نقدية', overShort: '5200 عجز وزيادة الصندوق',
+  /** materials used by production (debit) against the value of what was made (credit): the balance is labour and other costs carried into stock */
+  production: '5300 تكاليف الإنتاج المحمّلة على المخزون',
 };
 
 export function buildReport(d: DataSet, from: string, to: string, productCat: (pid: string) => string): Report {
@@ -93,6 +95,9 @@ export function buildReport(d: DataSet, from: string, to: string, productCat: (p
     if (m.type === 'waste' || m.type === 'count' || m.type === 'adjust') {
       if (m.type === 'waste') waste += -v;
       if (v < 0) { post(ACCOUNTS.waste, -v, 0); post(ACCOUNTS.inv, 0, -v); } else { post(ACCOUNTS.inv, v, 0); post(ACCOUNTS.waste, 0, v); }
+    }
+    if (m.type === 'prod_out' || m.type === 'prod_in') {
+      if (v < 0) { post(ACCOUNTS.production, -v, 0); post(ACCOUNTS.inv, 0, -v); } else { post(ACCOUNTS.inv, v, 0); post(ACCOUNTS.production, 0, v); }
     }
   }
   let shiftVariance = 0;

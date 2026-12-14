@@ -1,9 +1,10 @@
-import { computeTotals, lineAmount, roundHalfUp, refundShare, weightedAvg, vatFromGross } from './money';
+import { allocate, computeTotals, lineAmount, roundHalfUp, refundShare, weightedAvg, vatFromGross } from './money';
 import type { Repo } from './repo';
 import type {
   CashMove, Coll, DataSet, Movement, MoveType, PayMethod, Payment, Product, Purchase, Punch, PunchPhoto, Refund, RefundLine,
-  AgeBand, Role, Sale, ScanEvent, Seg, Settings, Shift, User,
+  AgeBand, Batch, Recipe, Role, Sale, ScanEvent, Seg, Settings, Shift, User,
 } from './types';
+import { lotNo } from './production';
 import { defaultAttendance, defaultSettings } from './types';
 import { nextKind } from './attendance';
 import { hashPin, normAr, normDigits, riyadhDate, uid } from './util';
@@ -84,6 +85,8 @@ export class PosStore {
   }
   product(id: string) { return this.data.products.find((p) => p.id === id); }
   get activeProducts() { return this.data.products.filter((p) => p.active); }
+  /** what the till sells: raw materials and packaging used for production are left out */
+  get saleProducts() { return this.data.products.filter((p) => p.active && !p.kind); }
 
   stockMap(): Map<string, number> {
     const d = this.data; const arrs = [d.movements, d.sales, d.refunds];
@@ -106,7 +109,7 @@ export class PosStore {
   resolveCode(raw: string): { product: Product; qty?: number; amount?: number } | null {
     const code = raw.trim();
     if (!code) return null;
-    const ps = this.activeProducts;
+    const ps = this.saleProducts;
     const exact = ps.find((p) => p.barcodes.includes(code)) || ps.find((p) => p.sku && p.sku === code);
     if (exact) return { product: exact };
     const sc = this.settings.scale;
@@ -184,7 +187,7 @@ export class PosStore {
    */
   async arrangeProducts(ids: string[], favs: Record<string, boolean> = {}) {
     this.require('supervisor');
-    const all = [...this.activeProducts].sort(byPos);
+    const all = [...this.saleProducts].sort(byPos);
     const index = new Map(all.map((p, i) => [p.id, i]));
     const moved = ids.filter((id) => index.has(id));
     const slots = moved.map((id) => index.get(id)!).sort((a, b) => a - b);
@@ -387,27 +390,35 @@ export class PosStore {
   }
 
   // ---------- stock ----------
-  async receivePurchase(p: { supplier: string; invoiceRef?: string; lines: { pid: string; qty: number; unitCost: number }[]; vatInput: number; paidBy: Purchase['paidBy'] }) {
+  async receivePurchase(p: { supplier: string; invoiceRef?: string; lines: { pid: string; qty: number; unitCost: number }[]; vatInput: number; paidBy: Purchase['paidBy']; extra?: number }) {
     this.require('supervisor');
     const u = this.me(); const ts = this.now();
     const lines = p.lines.filter((l) => l.qty > 0);
     if (!lines.length) throw new PosError('أضف صنفاً واحداً على الأقل');
+    if (lines.some((l) => !(l.unitCost >= 0))) throw new PosError('تكلفة غير صحيحة');
+    const extra = Math.max(0, p.extra || 0);
+    if (isNaN(extra)) throw new PosError('التكاليف الإضافية غير صحيحة');
+    // shipping, printing plates, design…: spread over the lines by value (by quantity when everything is free)
+    const values = lines.map((l) => lineAmount(l.unitCost, l.qty));
+    const share = allocate(extra, values.some((v) => v > 0) ? values : lines.map((l) => l.qty));
+    const landed = lines.map((l, i) => (share[i] ? roundHalfUp(((values[i] + share[i]) * 1000) / l.qty) : l.unitCost));
     const no = this.nextNo(this.data.purchases.map((x) => x.no), 'P-');
     const items: [Coll, { id: string }][] = [];
     const costs = new Map<string, number>();
     const onHand = new Map<string, number>();
-    for (const l of lines) {
+    lines.forEach((l, i) => {
       const pr = this.product(l.pid)!;
       const oh = onHand.get(l.pid) ?? this.stock(l.pid);
-      costs.set(l.pid, weightedAvg(oh, costs.get(l.pid) ?? pr.cost, l.qty, l.unitCost));
+      costs.set(l.pid, weightedAvg(oh, costs.get(l.pid) ?? pr.cost, l.qty, landed[i]));
       onHand.set(l.pid, oh + l.qty);
-      items.push(['movements', this.mv(l.pid, l.qty, 'purchase', l.unitCost, p.supplier, no)]);
-    }
+      items.push(['movements', this.mv(l.pid, l.qty, 'purchase', landed[i], p.supplier, no)]);
+    });
     for (const [pid, cost] of costs) items.push(['products', { ...this.product(pid)!, cost, updatedAt: ts } as Product]);
-    const total = lines.reduce((a, l) => a + lineAmount(l.unitCost, l.qty), 0);
+    const total = values.reduce((a, v) => a + v, 0) + extra;
     const pur: Purchase = {
       id: uid(), no, supplier: p.supplier, invoiceRef: p.invoiceRef, ts, bizDate: riyadhDate(ts),
       lines: lines.map((l) => ({ ...l, name: this.product(l.pid)!.name })), total, vatInput: p.vatInput, paidBy: p.paidBy, userId: u.id, userName: u.name,
+      ...(extra ? { extra } : {}),
     };
     items.push(['purchases', pur]);
     await this.write(items);
@@ -429,6 +440,143 @@ export class PosStore {
     if (!reason.trim()) throw new PosError('اذكر السبب');
     const p = this.product(pid)!;
     await this.write([['movements', this.mv(pid, -qty, 'waste', p.cost, reason)]]);
+  }
+
+  // ---------- production ----------
+  /** Saves how a product is made. One active recipe per product. */
+  async saveRecipe(r: Recipe) {
+    this.require('supervisor');
+    const p = this.product(r.pid);
+    if (!p) throw new PosError('اختر المنتج الذي تصنعه');
+    if (!(r.out > 0)) throw new PosError('أدخل الكمية التي تنتجها الدفعة الواحدة');
+    if (p.unit === 'pc' && r.out % 1000) throw new PosError('عدد العبوات في الدفعة يجب أن يكون رقماً صحيحاً');
+    const lines = r.lines.filter((l) => l.pid && l.qty > 0);
+    if (r.active && !lines.some((l) => !l.pack)) throw new PosError('أضف مكوناً واحداً على الأقل');
+    if (lines.some((l) => l.pid === r.pid)) throw new PosError('المنتج لا يمكن أن يكون مكوناً في وصفته');
+    if (lines.some((l) => !this.product(l.pid))) throw new PosError('أحد المكونات غير موجود');
+    const costs = r.costs.map((c) => ({ ...c, name: c.name.trim() })).filter((c) => c.name && c.amount > 0);
+    if (r.active) {
+      const other = this.data.recipes.find((x) => x.active && x.id !== r.id && x.pid === r.pid);
+      if (other) throw new PosError(`يوجد وصفة لـ «${p.name}» — عدّلها بدلاً من إضافة وصفة جديدة`);
+    }
+    const rec: Recipe = { ...r, lines, costs, steps: r.steps.map((x) => x.trim()).filter(Boolean), updatedAt: this.now() };
+    await this.write([['recipes', rec]]);
+    return rec;
+  }
+  recipe(id: string) { return this.data.recipes.find((r) => r.id === id); }
+
+  private newBatch(r: Recipe, plan: number, note?: string): Batch {
+    const u = this.me(); const p = this.product(r.pid);
+    if (!p) throw new PosError('المنتج غير موجود');
+    if (!r.active) throw new PosError('هذه الوصفة مؤرشفة');
+    if (!(plan > 0)) throw new PosError('أدخل الكمية المطلوب إنتاجها');
+    if (p.unit === 'pc' && plan % 1000) throw new PosError('عدد العبوات يجب أن يكون رقماً صحيحاً');
+    const ts = this.now();
+    return {
+      id: uid(), no: lotNo(this.data.batches.map((b) => b.no), ts), recipeId: r.id, pid: p.id, name: p.name, unit: p.unit,
+      status: 'open', startedAt: ts, ts, bizDate: riyadhDate(ts), plan, out: 0, use: [], costs: [], cost: 0, unitCost: 0,
+      steps: r.steps.map((name) => ({ name })), note: note?.trim() || undefined, userId: u.id, userName: u.name,
+    };
+  }
+  /** Starts a production run; nothing leaves stock until it is finished. */
+  async startBatch(recipeId: string, plan: number, note?: string) {
+    this.require('supervisor');
+    const r = this.recipe(recipeId); if (!r) throw new PosError('الوصفة غير موجودة');
+    const b = this.newBatch(r, plan, note);
+    await this.write([['batches', b]]);
+    return b;
+  }
+  /** Ticks (or unticks) a stage of an open run. */
+  async batchStep(id: string, idx: number) {
+    this.require('supervisor');
+    const b = this.data.batches.find((x) => x.id === id);
+    if (!b || b.status !== 'open' || !b.steps[idx]) throw new PosError('الدفعة غير موجودة أو منتهية');
+    const u = this.me();
+    const steps = b.steps.map((st, i) => (i !== idx ? st : st.at ? { name: st.name } : { name: st.name, at: this.now(), by: u.name }));
+    await this.write([['batches', { ...b, steps } as Batch]]);
+  }
+  /**
+   * Finishes a run (an open one, or a new one recorded after the fact): the materials used leave stock at
+   * their average cost, the product made enters stock at what this run cost, and its average cost is updated.
+   */
+  async finishBatch(src: { id: string } | { recipeId: string; plan: number }, f: { out: number; use: { pid: string; qty: number; pack?: boolean }[]; costs: { name: string; amount: number }[]; expiry?: string; note?: string }) {
+    this.require('supervisor');
+    const u = this.me(); const ts = this.now();
+    let b: Batch;
+    if ('id' in src) {
+      const x = this.data.batches.find((y) => y.id === src.id);
+      if (!x || x.status !== 'open') throw new PosError('الدفعة غير موجودة أو منتهية');
+      b = x;
+    } else {
+      const r = this.recipe(src.recipeId); if (!r) throw new PosError('الوصفة غير موجودة');
+      b = this.newBatch(r, src.plan);
+    }
+    const p = this.product(b.pid); if (!p) throw new PosError('المنتج غير موجود');
+    if (!(f.out > 0)) throw new PosError('أدخل الكمية المنتجة فعلاً');
+    if (p.unit === 'pc' && f.out % 1000) throw new PosError('عدد العبوات المنتجة يجب أن يكون رقماً صحيحاً');
+    const merged = new Map<string, { pid: string; qty: number; pack: boolean }>();
+    for (const l of f.use) {
+      if (!(l.qty >= 0) || !Number.isFinite(l.qty)) throw new PosError('كمية غير صحيحة في المواد المستخدمة');
+      if (!l.qty) continue;
+      if (l.pid === b.pid) throw new PosError('المنتج لا يمكن أن يكون مكوناً في دفعته');
+      const k = l.pid + (l.pack ? '|p' : '');
+      const e = merged.get(k) || { pid: l.pid, qty: 0, pack: !!l.pack }; e.qty += l.qty; merged.set(k, e);
+    }
+    const use = [...merged.values()].map((l) => {
+      const m = this.product(l.pid); if (!m) throw new PosError('أحد المكونات غير موجود');
+      return { pid: m.id, name: m.name, unit: m.unit, qty: l.qty, unitCost: m.cost, cost: lineAmount(m.cost, l.qty), ...(l.pack ? { pack: true } : {}) };
+    });
+    if (!use.length) throw new PosError('أدخل المواد المستخدمة');
+    const costs = f.costs.map((c) => ({ name: c.name.trim(), amount: c.amount })).filter((c) => c.name && c.amount > 0);
+    if (costs.some((c) => !Number.isFinite(c.amount))) throw new PosError('مبلغ غير صحيح في التكاليف الأخرى');
+    const cost = use.reduce((a, l) => a + l.cost, 0) + costs.reduce((a, c) => a + c.amount, 0);
+    const unitCost = roundHalfUp((cost * 1000) / f.out);
+    const items: [Coll, { id: string }][] = [];
+    for (const l of use) items.push(['movements', this.mv(l.pid, -l.qty, 'prod_out', l.unitCost, 'إنتاج: ' + b.name, b.no)]);
+    items.push(['movements', this.mv(b.pid, f.out, 'prod_in', unitCost, 'إنتاج', b.no)]);
+    items.push(['products', { ...p, cost: weightedAvg(this.stock(p.id), p.cost, f.out, unitCost), updatedAt: ts } as Product]);
+    const done: Batch = {
+      ...b, status: 'done', ts, bizDate: riyadhDate(ts), out: f.out, use, costs, cost, unitCost,
+      expiry: f.expiry || undefined, note: f.note?.trim() || b.note, doneBy: u.name,
+      steps: b.steps.map((st) => (st.at ? st : { ...st, at: ts, by: u.name })),
+    };
+    items.push(['batches', done]);
+    await this.write(items);
+    return done;
+  }
+  /**
+   * Cancels a run. An open run is simply dropped. A finished run (owner only) is reversed: the materials go
+   * back to stock and the product made comes out, which is refused once part of it has been sold.
+   */
+  async voidBatch(id: string, reason: string, approvedBy?: User) {
+    this.require('supervisor');
+    const u = this.me();
+    const b = this.data.batches.find((x) => x.id === id);
+    if (!b || b.status === 'void') throw new PosError('الدفعة غير موجودة');
+    if (!reason.trim()) throw new PosError('اذكر سبب الإلغاء');
+    const ts = this.now();
+    const voided: Batch = { ...b, status: 'void', voidBy: approvedBy?.name || u.name, voidReason: reason.trim(), voidAt: ts };
+    if (b.status === 'open') { await this.write([['batches', voided]]); return voided; }
+    if (!roleAtLeast(approvedBy?.role || u.role, 'owner')) throw new PosError('إلغاء دفعة منتهية يتطلب اعتماد المالك');
+    const p = this.product(b.pid);
+    const have = this.stock(b.pid);
+    if (have < b.out) throw new PosError(`بيع جزء من هذه الدفعة (الرصيد الآن ${have / 1000}) — صحّح بالجرد بدلاً من الإلغاء`);
+    const items: [Coll, { id: string }][] = [];
+    for (const l of b.use) {
+      items.push(['movements', this.mv(l.pid, l.qty, 'prod_out', l.unitCost, 'إلغاء إنتاج: ' + b.name, b.no)]);
+      const m = this.product(l.pid);
+      if (m) items.push(['products', { ...m, cost: weightedAvg(this.stock(m.id), m.cost, l.qty, l.unitCost), updatedAt: ts } as Product]);
+    }
+    items.push(['movements', this.mv(b.pid, -b.out, 'prod_in', b.unitCost, 'إلغاء إنتاج', b.no)]);
+    if (p) {
+      // take this run's cost back out of the average; nothing left means the average stays as it was
+      const rest = have - b.out;
+      const back = rest > 0 ? roundHalfUp((have * p.cost - b.out * b.unitCost) / rest) : p.cost;
+      items.push(['products', { ...p, cost: back >= 0 ? back : p.cost, updatedAt: ts } as Product]);
+    }
+    items.push(['batches', voided]);
+    await this.write(items);
+    return voided;
   }
 
   async wipeAll() {

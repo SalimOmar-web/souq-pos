@@ -28,7 +28,7 @@ export function suggestFor(d: DataSet, cartPids: string[], stockOf: (pid: string
   const cart = new Set(cartPids);
   if (!cart.size) return [];
   const byId = new Map(d.products.map((p) => [p.id, p]));
-  const ok = (p?: Product): p is Product => !!p && p.active && !cart.has(p.id) && stockOf(p.id) > 0;
+  const ok = (p?: Product): p is Product => !!p && p.active && !p.kind && !cart.has(p.id) && stockOf(p.id) > 0;
   const out: Suggestion[] = []; const taken = new Set<string>();
   const push = (p: Product, why: string, kind: Suggestion['kind']) => { if (out.length < max && !taken.has(p.id)) { taken.add(p.id); out.push({ p, why, kind }); } };
 

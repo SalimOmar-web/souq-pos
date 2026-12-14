@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { fmt, fmtQty, lineAmount, roundHalfUp, sar, toH, vatFromGross } from '../core/money';
+import { allocate, fmt, fmtQty, lineAmount, roundHalfUp, sar, toH, vatFromGross } from '../core/money';
 import type { VatCat } from '../core/money';
 import type { PosStore } from '../core/store';
 import type { Product, Purchase, Unit } from '../core/types';
@@ -11,7 +11,9 @@ import { englishName, improveEnglish } from './translateOnline';
 import { Package, ScanBarcode, Scale, SlidersHorizontal, X } from 'lucide-react';
 
 const VAT_LABEL: Record<VatCat, string> = { S: 'خاضع 15%', Z: 'نسبة صفرية', E: 'معفى', O: 'خارج النطاق' };
-const MOVE_LABEL: Record<string, string> = { opening: 'رصيد افتتاحي', purchase: 'استلام', count: 'جرد', adjust: 'تسوية', waste: 'تالف', sale: 'بيع', refund: 'مرتجع' };
+const MOVE_LABEL: Record<string, string> = { opening: 'رصيد افتتاحي', purchase: 'استلام', count: 'جرد', adjust: 'تسوية', waste: 'تالف', sale: 'بيع', refund: 'مرتجع', prod_out: 'صرف للإنتاج', prod_in: 'إنتاج' };
+/** how a counted item is called: the shop's packs, or pieces of packaging */
+export const pcWord = (p: Product) => (p.kind ? 'حبة' : 'عبوة');
 
 export function InventoryScreen() {
   const s = useStore();
@@ -19,7 +21,10 @@ export function InventoryScreen() {
   const [filter, setFilter] = useState<'all' | 'low' | 'archived'>('all');
   const [cat, setCat] = useState('*'); // '*' = all categories, shown in sections
   const catOf = (p: Product) => p.category || 'بدون فئة';
+  // raw materials and packaging are managed in the production tab
+  const goods = s.activeProducts.filter((p) => !p.kind);
   const base = useMemo(() => s.data.products
+    .filter((p) => !p.kind)
     .filter((p) => (filter === 'archived' ? !p.active : p.active))
     .filter((p) => filter !== 'low' || (p.minStock !== undefined && s.stock(p.id) <= p.minStock)), [s.getVersion(), filter]); // eslint-disable-line react-hooks/exhaustive-deps
   // categories in the order set in Settings, then any others the products use
@@ -69,20 +74,20 @@ export function InventoryScreen() {
       <input className="num" inputMode="decimal" placeholder="إلى" aria-label={`${what} إلى`} value={fx[b]} onChange={(e) => setFx({ ...fx, [b]: e.target.value })} />
     </div>
   );
-  const value = s.activeProducts.reduce((a, p) => a + roundHalfUp((Math.max(0, s.stock(p.id)) * p.cost) / 1000), 0);
-  const low = s.activeProducts.filter((p) => p.minStock !== undefined && s.stock(p.id) <= p.minStock).length;
+  const value = goods.reduce((a, p) => a + roundHalfUp((Math.max(0, s.stock(p.id)) * p.cost) / 1000), 0);
+  const low = goods.filter((p) => p.minStock !== undefined && s.stock(p.id) <= p.minStock).length;
   return (
     <div className="page">
       <div className="page-h"><h1>المخزون</h1>
         <div className="row gap wrap">
           <button className="btn primary" onClick={() => editProduct(s)}>+ منتج</button>
-          <button className="btn ghost" onClick={() => openDialog<void>((c) => <PurchaseDlg close={c} />)}>استلام بضاعة</button>
+          <button className="btn ghost" onClick={() => openDialog<void>((c) => <PurchaseDlg close={c} pool={goods} />)}>استلام بضاعة</button>
           <button className="btn ghost" onClick={() => openDialog<void>((c) => <ImportDlg close={c} />)}>استيراد Excel</button>
           <button className="btn ghost" onClick={() => exportProducts(s)}>تصدير</button>
         </div>
       </div>
       <div className="stats">
-        <Stat label="أصناف نشطة" value={String(s.activeProducts.length)} />
+        <Stat label="أصناف نشطة" value={String(goods.length)} />
         <Stat label="قيمة المخزون (بالتكلفة)" value={sar(value)} />
         <Stat label="تحت حد الطلب" value={String(low)} tone={low ? 'bad' : 'good'} />
       </div>
@@ -129,7 +134,7 @@ export function InventoryScreen() {
             </Fragment>
           );
         })}</tbody>
-      </table>{!list.length && <Empty>{filtering ? <>لا توجد منتجات تطابق البحث والفلاتر. <button className="link" onClick={clearFilters}>مسح الفلاتر</button></> : 'لا توجد منتجات هنا.'}</Empty>}</div>
+      </table>{s.data.products.some((p) => p.kind && p.active) && <p className="hint">الخامات ومواد التغليف تجدها في تبويب <a className="link" href="#production/materials">الإنتاج</a>.</p>}{!list.length && <Empty>{filtering ? <>لا توجد منتجات تطابق البحث والفلاتر. <button className="link" onClick={clearFilters}>مسح الفلاتر</button></> : 'لا توجد منتجات هنا.'}</Empty>}</div>
     </div>
   );
 }
@@ -245,7 +250,7 @@ function ProductDlg({ s, p, barcode, close }: { s: PosStore; p?: Product; barcod
 // ---------- stock dialogs ----------
 function qtyInput(unit: Unit, v: string) { const n = Number(normDigits(v)); return unit === 'kg' ? Math.round(n * 1000) : Math.round(n * 1000); }
 
-function CountDlg({ p, close }: { p: Product; close: () => void }) {
+export function CountDlg({ p, close }: { p: Product; close: () => void }) {
   const s = useStore();
   const [v, setV] = useState(''); const [r, setR] = useState('');
   const cur = s.stock(p.id);
@@ -253,24 +258,24 @@ function CountDlg({ p, close }: { p: Product; close: () => void }) {
   return (
     <Modal title={`جرد: ${p.name}`} onClose={close} footer={<button className="btn primary block" disabled={isNaN(counted)} onClick={async () => { s.recordScan(p.barcodes[0] || p.id, 'count', p.id); if ((await attempt(() => s.countStock(p.id, counted, r), 'تم اعتماد الجرد')) !== undefined) close(); }}>اعتماد الجرد</button>}>
       <p>رصيد النظام الآن: <b className="num">{fmtQty(cur, p.unit)}</b></p>
-      <Field label={p.unit === 'kg' ? 'الكمية الفعلية (كغ)' : 'الكمية الفعلية (عدد العبوات)'}><input className="big-input num" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} autoFocus /></Field>
+      <Field label={p.unit === 'kg' ? 'الكمية الفعلية (كغ)' : `الكمية الفعلية (عدد ال${pcWord(p) === 'حبة' ? 'حبات' : 'عبوات'})`}><input className="big-input num" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} autoFocus /></Field>
       {!isNaN(counted) && <p>الفرق: <b className={'num ' + (counted - cur < 0 ? 'neg' : 'pos')}>{fmtQty(counted - cur, p.unit)}</b> بقيمة {sar(roundHalfUp(((counted - cur) * p.cost) / 1000))}</p>}
       <Field label="ملاحظة"><input value={r} onChange={(e) => setR(e.target.value)} placeholder="جرد نهاية الشهر" /></Field>
       <p className="hint">يُحتسب الفرق مقابل الرصيد لحظة الاعتماد، فالمبيعات أثناء العدّ لا تُفسد النتيجة إذا اعتمدت فور الانتهاء.</p>
     </Modal>
   );
 }
-function WasteDlg({ p, close }: { p: Product; close: () => void }) {
+export function WasteDlg({ p, close }: { p: Product; close: () => void }) {
   const s = useStore();
   const [v, setV] = useState(''); const [r, setR] = useState('');
   return (
     <Modal title={`تالف: ${p.name}`} onClose={close} footer={<button className="btn danger block" onClick={async () => { if ((await attempt(() => s.waste(p.id, qtyInput(p.unit, v), r), 'تم التسجيل')) !== undefined) close(); }}>تسجيل التالف</button>}>
-      <Field label={p.unit === 'kg' ? 'الكمية (كغ)' : 'الكمية (عدد العبوات)'}><input className="num" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} autoFocus /></Field>
+      <Field label={p.unit === 'kg' ? 'الكمية (كغ)' : `الكمية (عدد ال${pcWord(p) === 'حبة' ? 'حبات' : 'عبوات'})`}><input className="num" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} autoFocus /></Field>
       <Field label="السبب"><input value={r} onChange={(e) => setR(e.target.value)} placeholder="رطوبة / انتهاء صلاحية / عينة تذوق" /></Field>
     </Modal>
   );
 }
-function HistoryDlg({ p, close }: { p: Product; close: () => void }) {
+export function HistoryDlg({ p, close }: { p: Product; close: () => void }) {
   const s = useStore();
   const rows: { ts: number; type: string; qty: number; ref: string; by: string }[] = [];
   for (const m of s.data.movements) if (m.pid === p.id) rows.push({ ts: m.ts, type: MOVE_LABEL[m.type] || m.type, qty: m.qty, ref: m.reason || m.ref || '', by: m.userName });
@@ -286,18 +291,25 @@ function HistoryDlg({ p, close }: { p: Product; close: () => void }) {
   );
 }
 
-function PurchaseDlg({ close }: { close: () => void }) {
+/** Goods (or raw materials) received from a supplier. `pool` = the items that can be picked; the first is preselected. */
+export function PurchaseDlg({ close, pool, title = 'استلام بضاعة من مورد', first }: { close: () => void; pool?: Product[]; title?: string; first?: string }) {
   const s = useStore();
-  const prods = s.activeProducts.slice().sort((a, b) => a.name.localeCompare(b.name));
+  const prods = (pool || s.activeProducts).slice().sort((a, b) => a.name.localeCompare(b.name, 'ar'));
   const [sup, setSup] = useState(''); const [ref, setRef] = useState('');
-  const [lines, setLines] = useState<{ pid: string; qty: string; cost: string }[]>([{ pid: prods[0]?.id || '', qty: '', cost: '' }]);
+  const [lines, setLines] = useState<{ pid: string; qty: string; cost: string }[]>([{ pid: first || prods[0]?.id || '', qty: '', cost: '' }]);
   const [vat, setVat] = useState(''); const [paid, setPaid] = useState<Purchase['paidBy']>('bank');
+  const [extra, setExtra] = useState('');
   const parsed = lines.map((l) => { const p = s.product(l.pid); return { pid: l.pid, qty: p ? qtyInput(p.unit, l.qty || '0') : 0, unitCost: toH(l.cost || '0') }; });
-  const total = parsed.reduce((a, l) => a + (isNaN(l.unitCost) ? 0 : lineAmount(l.unitCost, l.qty)), 0);
+  const ex = extra ? toH(extra) : 0;
+  const values = parsed.map((l) => (isNaN(l.unitCost) ? 0 : lineAmount(l.unitCost, l.qty)));
+  const total = values.reduce((a, v) => a + v, 0) + (ex > 0 ? ex : 0);
+  // unit cost once the extra costs are spread over the items, as the store will record it
+  const shares = ex > 0 ? allocate(ex, values.some((v) => v > 0) ? values : parsed.map((l) => l.qty)) : [];
   return (
-    <Modal wide title="استلام بضاعة من مورد" onClose={close} footer={<button className="btn primary block" onClick={async () => {
+    <Modal wide title={title} onClose={close} footer={<button className="btn primary block" onClick={async () => {
       if (!sup.trim()) return toast('اسم المورد مطلوب', true);
-      if ((await attempt(() => s.receivePurchase({ supplier: sup.trim(), invoiceRef: ref, lines: parsed, vatInput: vat ? toH(vat) : 0, paidBy: paid }), 'تم الاستلام وتحديث التكلفة')) !== undefined) close();
+      if (extra && !(ex >= 0)) return toast('التكاليف الإضافية غير صحيحة', true);
+      if ((await attempt(() => s.receivePurchase({ supplier: sup.trim(), invoiceRef: ref, lines: parsed, vatInput: vat ? toH(vat) : 0, paidBy: paid, extra: ex > 0 ? ex : 0 }), 'تم الاستلام وتحديث التكلفة')) !== undefined) close();
     }}>استلام ({sar(total)})</button>}>
       <div className="form-grid">
         <Field label="المورد"><input value={sup} onChange={(e) => setSup(e.target.value)} list="sup-list" autoFocus /><datalist id="sup-list">{Array.from(new Set(s.data.purchases.map((p) => p.supplier))).map((x) => <option key={x} value={x} />)}</datalist></Field>
@@ -308,13 +320,17 @@ function PurchaseDlg({ close }: { close: () => void }) {
         return (
           <div key={i} className="pur-line">
             <select value={l.pid} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, pid: e.target.value } : x)))}>{prods.map((p2) => <option key={p2.id} value={p2.id}>{p2.name}</option>)}</select>
-            <input className="num" inputMode="decimal" placeholder={p?.unit === 'kg' ? 'كغ' : 'عدد'} value={l.qty} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />
-            <input className="num" inputMode="decimal" placeholder={p?.unit === 'kg' ? 'تكلفة الكيلو' : 'تكلفة العبوة'} value={l.cost} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, cost: e.target.value } : x)))} />
+            <input className="num" inputMode="decimal" placeholder={p?.unit === 'kg' ? 'كغ' : 'عدد'} aria-label="الكمية" value={l.qty} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />
+            <input className="num" inputMode="decimal" placeholder={p?.unit === 'kg' ? 'تكلفة الكيلو' : p ? 'تكلفة ال' + pcWord(p) : 'التكلفة'} aria-label="تكلفة الوحدة" value={l.cost} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, cost: e.target.value } : x)))} />
             <button className="icon-btn" onClick={() => setLines(lines.filter((_, j) => j !== i))} aria-label="حذف"><X className="ic" aria-hidden /></button>
           </div>
         );
       })}
       <button className="link" onClick={() => setLines([...lines, { pid: prods[0]?.id || '', qty: '', cost: '' }])}>+ صنف آخر</button>
+      <div className="form-grid">
+        <Field label="تكاليف إضافية على الفاتورة (بدون ضريبة)" hint="شحن، تصميم، قوالب طباعة… توزَّع على الأصناف حسب قيمتها وتدخل في تكلفتها"><input className="num" inputMode="decimal" value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="0.00" /></Field>
+      </div>
+      {ex > 0 && <p className="hint">التكلفة بعد التوزيع: {parsed.map((l, i) => { const p = s.product(l.pid); return p && l.qty > 0 ? `${p.name} ${fmt(roundHalfUp(((values[i] + shares[i]) * 1000) / l.qty))} ر.س/${p.unit === 'kg' ? 'كغ' : pcWord(p)}` : ''; }).filter(Boolean).join(' · ')}</p>}
       <div className="form-grid">
         <Field label="ضريبة المدخلات في فاتورة المورد"><input className="num" inputMode="decimal" value={vat} onChange={(e) => setVat(e.target.value)} placeholder="0.00" /></Field>
         <Field label="طريقة السداد"><select value={paid} onChange={(e) => setPaid(e.target.value as any)}><option value="bank">تحويل بنكي</option><option value="cash">نقداً (من خارج الدرج)</option><option value="credit">آجل على المورد</option></select></Field>
@@ -433,7 +449,7 @@ async function downloadTemplate() {
 
 export async function exportProducts(s: PosStore) {
   const rows = [TEMPLATE_HEAD.concat(['الرصيد الحالي', 'المعرف'])];
-  for (const p of s.data.products) rows.push([p.name, p.nameEn || '', p.category, p.unit === 'kg' ? 'كيلو' : 'عبوة', fmt(p.price).replace(/,/g, ''), fmt(p.cost).replace(/,/g, ''),
+  for (const p of s.data.products.filter((x) => !x.kind)) rows.push([p.name, p.nameEn || '', p.category, p.unit === 'kg' ? 'كيلو' : 'عبوة', fmt(p.price).replace(/,/g, ''), fmt(p.cost).replace(/,/g, ''),
     p.barcodes.join('|'), p.sku || '', p.plu || '', p.vat === 'S' ? '15' : p.vat === 'Z' ? 'صفر' : p.vat === 'E' ? 'معفى' : 'خارج', p.minStock !== undefined ? String(p.minStock / 1000) : '', '', String(s.stock(p.id) / 1000), p.id]);
   await attempt(() => saveFile('products.csv', csv(rows), 'text/csv;charset=utf-8'), 'تم التصدير');
 }
