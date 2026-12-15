@@ -45,6 +45,8 @@ export function App({ warning }: { warning?: string }) {
   const route = useHash();
   const [, tick] = useState(0);
   useEffect(() => watchSystemTheme(() => tick((x) => x + 1)), []);
+  // the cashier sees when the owner changes a price from his phone
+  useEffect(() => { const f = (e: Event) => toast('من جوال المالك: ' + (e as CustomEvent).detail); window.addEventListener('souq-remote', f); return () => window.removeEventListener('souq-remote', f); }, []);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 15000); const on = () => tick((x) => x + 1); window.addEventListener('online', on); window.addEventListener('offline', on); return () => { clearInterval(t); window.removeEventListener('online', on); window.removeEventListener('offline', on); }; }, []);
   const st = s.settings;
   const viewer = !!s.repo.readOnly;
@@ -70,7 +72,7 @@ export function App({ warning }: { warning?: string }) {
           <div className="who">{st.attendance.enabled && !viewer && <button className="btn sm ghost-inv" onClick={() => openAttendance(s)} title="تسجيل حضور / انصراف"><Clock className="ic" aria-hidden /><span className="only-wide">الحضور</span></button>}<span>{s.user.name}</span><button className="icon-btn" onClick={() => { setTheme(isDark() ? 'light' : 'dark'); tick((x) => x + 1); }} aria-label={isDark() ? 'الوضع الفاتح' : 'الوضع الداكن'} title={isDark() ? 'الوضع الفاتح' : 'الوضع الداكن'}>{isDark() ? <Sun className="ic" aria-hidden /> : <Moon className="ic" aria-hidden />}</button><button className="btn sm ghost-inv" onClick={() => s.logout()}><Lock className="ic" aria-hidden />قفل</button></div>
         </header>
         {(st.demo || warning) && <div className={'banner' + (warning ? ' bad' : '')}>{warning || 'وضع التجربة — الفواتير ليست حقيقية'}</div>}
-        {viewer && <div className="banner view">وضع المتابعة عن بُعد — للقراءة فقط. البيع والتعديل من جهاز المحل.</div>}
+        {viewer && <div className="banner view">وضع المتابعة عن بُعد — يمكنك تعديل المنتجات والأسعار. البيع والجرد والاستلام من جهاز المحل.</div>}
         <main className="main">{
           cur.id === 'sell' ? <Sell /> : cur.id === 'sales' ? <SalesScreen /> : cur.id === 'shift' ? <ShiftScreen /> :
           cur.id === 'stock' ? <InventoryScreen /> : cur.id === 'production' ? <ProductionScreen /> : cur.id === 'monitor' ? <MonitorScreen /> : cur.id === 'attendance' ? <AttendanceScreen /> : cur.id === 'reports' ? <ReportsScreen /> : <SettingsScreen />

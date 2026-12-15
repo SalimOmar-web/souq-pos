@@ -76,12 +76,15 @@ export function InventoryScreen() {
   );
   const value = goods.reduce((a, p) => a + roundHalfUp((Math.max(0, s.stock(p.id)) * p.cost) / 1000), 0);
   const low = goods.filter((p) => p.minStock !== undefined && s.stock(p.id) <= p.minStock).length;
+  // the owner's phone: products and prices can be changed; counting and receiving stay at the shop
+  const remote = !!s.repo.readOnly;
+  const pending = s.repo.pendingIds?.() || new Set<string>();
   return (
     <div className="page">
       <div className="page-h"><h1>المخزون</h1>
         <div className="row gap wrap">
           <button className="btn primary" onClick={() => editProduct(s)}>+ منتج</button>
-          <button className="btn ghost" onClick={() => openDialog<void>((c) => <PurchaseDlg close={c} pool={goods} />)}>استلام بضاعة</button>
+          {!remote && <button className="btn ghost" onClick={() => openDialog<void>((c) => <PurchaseDlg close={c} pool={goods} />)}>استلام بضاعة</button>}
           <button className="btn ghost" onClick={() => openDialog<void>((c) => <ImportDlg close={c} />)}>استيراد Excel</button>
           <button className="btn ghost" onClick={() => exportProducts(s)}>تصدير</button>
         </div>
@@ -91,6 +94,7 @@ export function InventoryScreen() {
         <Stat label="قيمة المخزون (بالتكلفة)" value={sar(value)} />
         <Stat label="تحت حد الطلب" value={String(low)} tone={low ? 'bad' : 'good'} />
       </div>
+      {remote && <RemoteChanges />}
       <div className="row gap">
         <input className="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="بحث بالاسم أو الباركود" />
         <button className={'btn ghost' + (showF || nF ? ' on' : '')} aria-expanded={showF} onClick={() => setShowF(!showF)}><SlidersHorizontal className="ic" aria-hidden />فلترة{nF ? <span className="count-pill num">{nF}</span> : null}</button>
@@ -120,14 +124,14 @@ export function InventoryScreen() {
             <Fragment key={p.id}>
             {head && <tr className="cat-row"><th colSpan={6}><button className="link" onClick={() => setCat(catOf(p))}>{catOf(p)}</button> <span className="muted num">· {inList.get(catOf(p))} صنف</span></th></tr>}
             <tr>
-              <td><button className="link strong" onClick={() => editProduct(s, p)}>{p.name}</button>{p.barcodes[0] && <small className="muted block num" dir="ltr">{p.barcodes[0]}</small>}</td>
+              <td><button className="link strong" onClick={() => editProduct(s, p)}>{p.name}</button>{pending.has(p.id) && <span className="pill warn">بانتظار المحل</span>}{p.barcodes[0] && <small className="muted block num" dir="ltr">{p.barcodes[0]}</small>}</td>
               <td>{p.category}</td>
               <td className="num">{fmt(p.price)}{p.unit === 'kg' ? '/كغ' : '/عبوة'}</td>
               <td className="num">{fmt(p.cost)}</td>
               <td className={'num ' + (st <= 0 ? 'neg' : isLow ? 'warn' : '')}>{fmtQty(st, p.unit)}{p.unit === 'pc' ? ' عبوة' : ''}</td>
               <td className="actions">
-                <button className="link" onClick={() => openDialog<void>((c) => <CountDlg p={p} close={c} />)}>جرد</button>
-                <button className="link" onClick={() => openDialog<void>((c) => <WasteDlg p={p} close={c} />)}>تالف</button>
+                {!remote && <button className="link" onClick={() => openDialog<void>((c) => <CountDlg p={p} close={c} />)}>جرد</button>}
+                {!remote && <button className="link" onClick={() => openDialog<void>((c) => <WasteDlg p={p} close={c} />)}>تالف</button>}
                 <button className="link" onClick={() => openDialog<void>((c) => <HistoryDlg p={p} close={c} />)}>الحركة</button>
               </td>
             </tr>
@@ -249,6 +253,26 @@ function ProductDlg({ s, p, barcode, close }: { s: PosStore; p?: Product; barcod
 
 // ---------- stock dialogs ----------
 function qtyInput(unit: Unit, v: string) { const n = Number(normDigits(v)); return unit === 'kg' ? Math.round(n * 1000) : Math.round(n * 1000); }
+
+/** owner's phone: changes sent to the shop and whether the tablet has applied them */
+function RemoteChanges() {
+  const s = useStore();
+  const list = (s.repo.remoteCmds?.() || []).slice(0, 8);
+  const waiting = list.filter((c) => c.st === 'new').length;
+  return (
+    <section className="card remote-changes">
+      <h2 className="sec">تغييراتك من الجوال</h2>
+      <p className="hint">تعديل الأسعار والمنتجات من هنا يصل جهاز المحل خلال ثوانٍ ما دام متصلاً بالإنترنت. الجرد والاستلام والتالف من جهاز المحل.</p>
+      {list.length ? <ul className="rc-list">{list.map((c) => (
+        <li key={c.id} className={c.st}>
+          <span className={'pill ' + (c.st === 'done' ? 'good' : c.st === 'failed' ? 'bad' : 'warn')}>{c.st === 'done' ? 'طُبّق في المحل' : c.st === 'failed' ? 'لم يُطبَّق' : 'بانتظار المحل'}</span>
+          <span>{c.label}{c.error && <small className="neg block">{c.error}</small>}</span>
+          <small className="muted num">{fmtTime(c.ts)}</small>
+        </li>))}</ul> : <p className="muted">لا تغييرات بعد.</p>}
+      {waiting > 0 && <p className="hint">إن طال الانتظار فجهاز المحل غير متصل بالإنترنت أو مغلق — يُطبَّق عند اتصاله.</p>}
+    </section>
+  );
+}
 
 export function CountDlg({ p, close }: { p: Product; close: () => void }) {
   const s = useStore();

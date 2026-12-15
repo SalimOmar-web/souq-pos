@@ -1,4 +1,4 @@
-import type { Coll, DataSet } from './types';
+import type { Coll, DataSet, RemoteCmd } from './types';
 import { COLLS } from './types';
 
 export interface SyncStatus { online: boolean; pending: number; lastSync: number | null; error?: string }
@@ -27,6 +27,12 @@ export interface Repo {
   stockLevels?(): Map<string, number> | undefined;
   /** the shop's devices and when each was last heard from (owner's remote view) */
   remoteDevices?(): { device: string; at: number; pending: number }[];
+  /** owner's phone: product and price changes are sent to the tablet as change instructions */
+  remoteWrite?(cmds: RemoteCmd[]): Promise<void>;
+  /** owner's phone: recent change instructions, newest first */
+  remoteCmds?(): RemoteCmd[];
+  /** owner's phone: products with a change the tablet has not applied yet */
+  pendingIds?(): Set<string>;
 }
 
 export const emptyData = (): DataSet => Object.fromEntries(COLLS.map((c) => [c, []])) as unknown as DataSet;

@@ -4,7 +4,8 @@
 import type { FirebaseOptions } from 'firebase/app';
 import type { IdbRepo } from '../core/idbRepo';
 import type { PosStore } from '../core/store';
-import type { CloudBackend, CloudUser } from './backend';
+import { cloudError, type CloudBackend, type CloudUser } from './backend';
+import type { RemoteCmd } from '../core/types';
 import { CloudSync } from './sync';
 
 /** The shop's Firebase project (these values identify the project; they are not secrets). */
@@ -64,7 +65,44 @@ export async function startTillSync(store: PosStore, opts: { backfill?: boolean 
   await s.init();
   if (opts.backfill) await s.backfill(store.data, { photos: await repo.all('photos') });
   sync = s; s.subscribe(announce); s.start(); announce();
+  watchCommands(b, store);
   return s;
+}
+
+// ---------- changes sent from the owner's phone ----------
+let stopCmds: (() => void) | null = null;
+/**
+ * The tablet applies the owner's product and price changes in the order they were made, then marks each
+ * one done (or failed, with the reason) so the phone can show it. Applying twice changes nothing.
+ */
+export function watchCommands(b: CloudBackend, store: PosStore) {
+  stopCmds?.();
+  let chain = Promise.resolve();
+  const seen = new Set<string>();
+  const unacked = new Map<string, RemoteCmd>();
+  const ack = async (c: RemoteCmd) => {
+    try { await b.commit([{ t: 'set', path: `cmd/${c.id}`, data: c }]); unacked.delete(c.id); } catch { unacked.set(c.id, c); }
+  };
+  const retry = setInterval(() => { for (const c of [...unacked.values()]) ack(c); }, 30_000);
+  const run = (c: RemoteCmd) => {
+    if (seen.has(c.id)) return; seen.add(c.id);
+    chain = chain.then(async () => {
+      let done: RemoteCmd;
+      try {
+        await store.applyRemote(c);
+        done = { ...c, open: 0, st: 'done', appliedAt: Date.now() };
+        if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('souq-remote', { detail: c.label }));
+      } catch (e) {
+        done = { ...c, open: 0, st: 'failed', appliedAt: Date.now(), error: cloudError(e) };
+      }
+      await ack(done);
+    });
+  };
+  const off = b.watch('cmd', { field: 'open', gte: 1 }, (ch) => {
+    for (const x of [...ch].sort((a, z) => (a.data?.ts || 0) - (z.data?.ts || 0))) if (x.data && x.data.open === 1 && x.data.st === 'new') run(x.data as RemoteCmd);
+  }, (e) => console.warn('remote changes', e));
+  stopCmds = () => { off(); clearInterval(retry); stopCmds = null; };
+  return stopCmds;
 }
 
 /** Signs in (or creates the account) and makes this tablet send everything it has. */
@@ -77,7 +115,7 @@ export async function connectTill(store: PosStore, email: string, password: stri
 
 /** Stops sending from this tablet. What is already in the cloud stays there. */
 export async function disconnectTill(store: PosStore) {
-  sync?.stop(); sync = null;
+  sync?.stop(); sync = null; stopCmds?.();
   const repo = store.repo as IdbRepo;
   if ('syncOn' in repo) { repo.syncOn = false; repo.onQueued = () => {}; await repo.clearOutbox(); await repo.setMeta('epoch', 0); await repo.setMeta('parts', {}); }
   saveCfg(null);

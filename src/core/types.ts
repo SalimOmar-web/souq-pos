@@ -61,6 +61,18 @@ export interface Purchase {
   /** shipping, customs, printing plates, design…: spread over the lines by value and included in their unit cost and in `total` */
   extra?: number;
 }
+/**
+ * A change made on the owner's phone, waiting for the shop's tablet to apply it.
+ * Edits carry only the fields that changed, so they never undo what the tablet changed meanwhile.
+ */
+export interface RemoteCmd {
+  id: string; ts: number; by: string; byId: string; dev: string; label: string;
+  /** 1 while waiting for the tablet (the tablet listens for these), 0 once handled */
+  open: 1 | 0; st: 'new' | 'done' | 'failed'; appliedAt?: number; error?: string;
+  kind: 'product' | 'category';
+  pid?: string; patch?: Partial<Product>; isNew?: boolean; opening?: number;
+  name?: string;
+}
 /** Items taken off an invoice before payment, or an invoice cancelled: kept for the owner's review. */
 export interface AuditEvent {
   id: string; ts: number; bizDate: string; device: string; kind: 'remove' | 'reduce' | 'clear';

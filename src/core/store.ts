@@ -1,8 +1,8 @@
-import { allocate, computeTotals, lineAmount, roundHalfUp, refundShare, weightedAvg, vatFromGross } from './money';
+import { allocate, computeTotals, fmt, lineAmount, roundHalfUp, refundShare, weightedAvg, vatFromGross } from './money';
 import type { Repo } from './repo';
 import type {
   CashMove, Coll, DataSet, Movement, MoveType, PayMethod, Payment, Product, Purchase, Punch, PunchPhoto, Refund, RefundLine,
-  AgeBand, AuditEvent, Batch, Recipe, Role, Sale, ScanEvent, Seg, Settings, Shift, User,
+  AgeBand, AuditEvent, Batch, Recipe, RemoteCmd, Role, Sale, ScanEvent, Seg, Settings, Shift, User,
 } from './types';
 import { lotNo } from './production';
 import { defaultAttendance, defaultSettings } from './types';
@@ -47,7 +47,11 @@ export class PosStore {
   }
 
   private async write(items: [Coll, { id: string }][]) {
-    if (this.repo.readOnly) throw new PosError('هذا الجهاز للمتابعة فقط — التعديل يتم من جهاز المحل');
+    if (this.repo.readOnly) {
+      // the owner's phone: products, prices and categories go to the tablet; nothing else
+      if (this.repo.remoteWrite) { const cmds = this.toRemote(items); if (cmds) { if (cmds.length) await this.repo.remoteWrite(cmds); this.bump(); return; } }
+      throw new PosError('من جهاز المتابعة تُعدَّل المنتجات والأسعار فقط — البيع والجرد والاستلام من جهاز المحل');
+    }
     if (this.repo.snapshot) {
       // cloud: the adapter updates its cache synchronously, then uploads with retries (shown as pending)
       const p = this.repo.putMany(items);
@@ -672,6 +676,73 @@ export class PosStore {
     if (!this.repo.snapshot) this.data.photos = this.data.photos.filter((p) => p.ts >= cutoff);
     this.bump();
     return old.length;
+  }
+
+  // ---------- changes from the owner's phone ----------
+  /** Turns a save on the owner's phone into change instructions, or null when it is not allowed from there. */
+  private toRemote(items: [Coll, { id: string }][]): RemoteCmd[] | null {
+    const u = this.me(); const ts = this.now();
+    const base = { by: u.name, byId: u.id, dev: this.device, open: 1 as const, st: 'new' as const };
+    const cmds: RemoteCmd[] = [];
+    const opening = new Map<string, number>();
+    for (const [c, r] of items) {
+      if (c === 'movements') { const m = r as Movement; if (m.type !== 'opening') return null; opening.set(m.pid, (opening.get(m.pid) || 0) + m.qty); }
+      else if (c !== 'products' && c !== 'settings') return null;
+    }
+    for (const [c, r] of items) {
+      if (c === 'settings') {
+        const next = r as Settings; const cur = this.settings;
+        const { categories: a, ...restNext } = next; const { categories: b, ...restCur } = { ...cur, id: 'main' };
+        if (JSON.stringify(restNext) !== JSON.stringify(restCur)) return null; // only new categories may be added
+        for (const name of a.filter((x) => !b.includes(x))) cmds.push({ ...base, id: uid(), ts, kind: 'category', name, label: `فئة جديدة «${name}»` });
+      } else if (c === 'products') {
+        const p = r as Product; const cur = this.product(p.id);
+        if (!cur) {
+          const { updatedAt, ...rec } = p;
+          cmds.push({ ...base, id: uid(), ts, kind: 'product', pid: p.id, isNew: true, patch: rec, opening: opening.get(p.id) || undefined, label: `منتج جديد «${p.name}» بسعر ${fmt(p.price)}` });
+          continue;
+        }
+        const diff: Partial<Product> = {};
+        for (const k of new Set([...Object.keys(p), ...Object.keys(cur)]) as Set<keyof Product>) {
+          if (k === 'updatedAt' || k === 'cost') continue; // cost follows purchases on the tablet
+          if (JSON.stringify(p[k]) !== JSON.stringify(cur[k])) (diff as any)[k] = p[k] ?? null;
+        }
+        if (!Object.keys(diff).length) continue;
+        const label = diff.price !== undefined ? `سعر «${cur.name}» ${fmt(cur.price)} ← ${fmt(p.price)}`
+          : diff.active === false ? `أرشفة «${cur.name}»` : diff.active === true ? `إعادة تفعيل «${cur.name}»` : `تعديل «${p.name}»`;
+        cmds.push({ ...base, id: uid(), ts, kind: 'product', pid: p.id, patch: diff, label });
+      }
+    }
+    return cmds;
+  }
+
+  /**
+   * The tablet applies a change sent from the owner's phone. It runs even while the till is locked,
+   * so it checks the change itself rather than who is signed in.
+   */
+  async applyRemote(c: RemoteCmd) {
+    const ts = this.now();
+    if (c.kind === 'category') {
+      const n = (c.name || '').replace(/\s+/g, ' ').trim();
+      if (!n) throw new PosError('اسم الفئة فارغ');
+      if (this.settings.categories.some((x) => normAr(x) === normAr(n))) return;
+      await this.write([['settings', { ...this.settings, id: 'main', categories: [...this.settings.categories, n] } as Settings]]);
+      return;
+    }
+    const cur = c.pid ? this.product(c.pid) : undefined;
+    if (!cur && !c.isNew) throw new PosError('المنتج غير موجود في المحل');
+    const patch = Object.fromEntries(Object.entries(c.patch || {}).map(([k, v]) => [k, v === null ? undefined : v]));
+    const rec = { ...(cur || {}), ...patch, id: c.pid!, updatedAt: ts } as Product;
+    if (!rec.name?.trim()) throw new PosError('اسم المنتج فارغ');
+    if (!(Number.isInteger(rec.price) && rec.price >= 0)) throw new PosError('سعر غير صحيح');
+    if (rec.unit !== 'kg' && rec.unit !== 'pc') throw new PosError('وحدة غير صحيحة');
+    for (const b of rec.barcodes || []) {
+      const dup = this.data.products.find((x) => x.id !== rec.id && x.active && x.barcodes.includes(b));
+      if (dup) throw new PosError(`الباركود ${b} مستخدم للمنتج «${dup.name}» في المحل`);
+    }
+    const items: [Coll, { id: string }][] = [['products', rec]];
+    if (!cur && c.opening) items.push(['movements', { id: 'op-' + c.id, pid: rec.id, ts, bizDate: riyadhDate(ts), qty: c.opening, type: 'opening', unitCost: rec.cost || 0, reason: 'رصيد افتتاحي (من جوال المالك)', userId: c.byId, userName: c.by } as Movement]);
+    await this.write(items);
   }
 
   // ---------- removals log ----------

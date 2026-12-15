@@ -124,9 +124,10 @@ describe("owner's remote view", () => {
     expect(owner.data.sales).toHaveLength(2);
     expect(owner.stock('c1')).toBe(18_000);
     expect(changed).toBeGreaterThan(0);
-    // nothing can be changed from the owner's phone
+    // from the owner's phone only products and prices change; stock, shifts and sales stay at the shop
     await owner.login(owner.data.users[0].id, '1234');
-    await expect(owner.saveProduct(P('x', 'x', 1), 0)).rejects.toThrow('للمتابعة فقط');
+    await expect(owner.waste('c1', 1000, 'x')).rejects.toThrow('المنتجات والأسعار فقط');
+    await expect(owner.openShift(0)).rejects.toThrow('المنتجات والأسعار فقط');
     // and a second account cannot see this shop
     const other = new FakeBackend();
     (other as any).st = (cloud as any).st;
@@ -186,5 +187,83 @@ describe('removals log and dashboard', () => {
     expect(m.alerts.find((a) => a.kind === 'variance')!.text).toContain('عجز 10.00');
     await sync.flush();
     expect(Object.keys(cloud.dump()).some((k) => k.startsWith('audit/0001_2026-12-14_A_'))).toBe(true);
+  });
+});
+
+describe("changes from the owner's phone", () => {
+  const setup = async () => {
+    const shopCtx = await shop();
+    const { s, cloud, sync, clock } = shopCtx;
+    await sync.flush();
+    const view = new CloudViewRepo(cloud, 35, () => clock.get());
+    const owner = await new PosStore(view, 'PHONE', () => clock.get()).init();
+    await owner.login(owner.data.users[0].id, '1234');
+    const { watchCommands } = await import('../src/cloud/runtime');
+    const stop = watchCommands(cloud, s);
+    return { ...shopCtx, owner, view, stop };
+  };
+
+  it('a price change from the phone reaches the tablet without undoing a cost change made there', async () => {
+    const { s, owner, view, cloud, sync, stop } = await setup();
+    await s.login(s.data.users[0].id, '1234');
+    const p = owner.product('c1')!;
+    await owner.saveProduct({ ...p, price: 4800 });
+    expect(owner.product('c1')!.price).toBe(4800); // shown at once on the phone
+    expect(view.pendingIds().has('c1')).toBe(true);
+    const cmd = Object.entries(cloud.dump()).find(([k]) => k.startsWith('cmd/'))![1];
+    expect(cmd.patch).toEqual({ price: 4800 });
+    expect(cmd.label).toContain('45.00 ← 48.00');
+    // meanwhile at the shop a purchase changes the cost
+    await s.receivePurchase({ supplier: 'مورد', lines: [{ pid: 'c1', qty: 20_000, unitCost: 2000 }], vatInput: 0, paidBy: 'cash' });
+    const cost = s.product('c1')!.cost;
+    expect(cost).not.toBe(1000);
+    await tick(60);
+    expect(s.product('c1')!.price).toBe(4800);
+    expect(s.product('c1')!.cost).toBe(cost);
+    expect(Object.entries(cloud.dump()).find(([k]) => k.startsWith('cmd/'))![1].st).toBe('done');
+    await sync.flush(); await tick(80);
+    expect(view.pendingIds().size).toBe(0);
+    expect(owner.product('c1')!.price).toBe(4800);
+    expect(owner.product('c1')!.cost).toBe(cost);
+    stop();
+  });
+
+  it('a new product with stock, a new category; applying twice changes nothing; other changes are refused', async () => {
+    const { s, owner, cloud, stop } = await setup();
+    await owner.addCategory('هدايا');
+    await owner.saveProduct({ ...P('g1', 'علبة هدايا', 9900), category: 'هدايا' }, 12_000);
+    expect(owner.product('g1')!.name).toBe('علبة هدايا');
+    await tick(60);
+    expect(s.settings.categories).toContain('هدايا');
+    expect(s.product('g1')!.price).toBe(9900);
+    expect(s.stock('g1')).toBe(12_000);
+    // the tablet restarts before it could mark it done: the same change arrives again
+    stop();
+    const cmd = Object.values(cloud.dump()).find((c: any) => c.pid === 'g1') as any;
+    await cloud.commit([{ t: 'set', path: `cmd/${cmd.id}`, data: { ...cmd, open: 1, st: 'new' } }]);
+    const { watchCommands } = await import('../src/cloud/runtime');
+    const stop2 = watchCommands(cloud, s);
+    await tick(60);
+    expect(s.stock('g1')).toBe(12_000);
+    expect(s.data.movements.filter((m) => m.pid === 'g1')).toHaveLength(1);
+    // counting stock or selling is not done from the phone
+    await expect(owner.waste('c1', 1000, 'x')).rejects.toThrow('المنتجات والأسعار فقط');
+    stop2();
+  });
+
+  it('a change the shop cannot accept is marked failed with the reason', async () => {
+    const { s, owner, cloud, stop } = await setup();
+    await s.login(s.data.users[0].id, '1234');
+    stop(); // the shop adds a barcode before the phone hears of it
+    await s.saveProduct({ ...s.product('c1')!, barcodes: ['6281234567890'] });
+    await owner.saveProduct({ ...owner.product('c2')!, barcodes: ['6281234567890'] });
+    const { watchCommands } = await import('../src/cloud/runtime');
+    const stop2 = watchCommands(cloud, s);
+    await tick(60);
+    const cmd = Object.values(cloud.dump()).find((c: any) => c.pid === 'c2' && c.kind === 'product') as any;
+    expect(cmd.st).toBe('failed');
+    expect(cmd.error).toContain('مستخدم للمنتج');
+    expect(s.product('c2')!.barcodes).toEqual([]);
+    stop2();
   });
 });
