@@ -9,7 +9,7 @@ import { ProductionScreen } from './Production';
 import { MonitorScreen } from './Monitor';
 import { CloudChip, ViewerEmpty } from './Cloud';
 import { AttendanceScreen, openAttendance } from './Attendance';
-import { UiHost, useStore } from './kit';
+import { UiHost, approve, useStore } from './kit';
 import { PrintArea } from './Receipt';
 import { onPrinterChange, pairPrinter, printerConnected, usbPrintingSupported } from '../devices/usbPrinter';
 import { toast } from './kit';
@@ -20,12 +20,13 @@ import { SettingsScreen } from './Settings';
 import { Login, Setup } from './Setup';
 import { ShiftScreen } from './Shift';
 
-const ROUTES: { id: string; label: string; icon: LucideIcon; min: Role }[] = [
+/** `lock`: shown to everyone allowed in, but opens only for that role or with its PIN, each visit */
+const ROUTES: { id: string; label: string; icon: LucideIcon; min: Role; lock?: Role }[] = [
   { id: 'sell', label: 'البيع', icon: ShoppingCart, min: 'cashier' },
   { id: 'sales', label: 'الفواتير', icon: ReceiptText, min: 'cashier' },
   { id: 'shift', label: 'الوردية', icon: Wallet, min: 'cashier' },
   { id: 'attendance', label: 'الحضور', icon: Clock, min: 'supervisor' },
-  { id: 'stock', label: 'المخزون', icon: Package, min: 'supervisor' },
+  { id: 'stock', label: 'المخزون', icon: Package, min: 'cashier', lock: 'owner' },
   { id: 'production', label: 'الإنتاج', icon: Factory, min: 'supervisor' },
   { id: 'reports', label: 'التقارير', icon: ChartColumn, min: 'supervisor' },
   { id: 'monitor', label: 'المتابعة', icon: Activity, min: 'owner' },
@@ -44,6 +45,10 @@ export function App({ warning }: { warning?: string }) {
   const s = useStore();
   const route = useHash();
   const [, tick] = useState(0);
+  // a locked tab opened with the owner's PIN stays open until the cashier leaves it or the till locks
+  const [unlocked, setUnlocked] = useState<string | null>(null);
+  useEffect(() => { if (unlocked && route.split('/')[0] !== unlocked) setUnlocked(null); }, [route, unlocked]);
+  useEffect(() => { setUnlocked(null); }, [s.user?.id]);
   useEffect(() => watchSystemTheme(() => tick((x) => x + 1)), []);
   // the cashier sees when the owner changes a price from his phone
   useEffect(() => { const f = (e: Event) => toast('من جوال المالك: ' + (e as CustomEvent).detail); window.addEventListener('souq-remote', f); return () => window.removeEventListener('souq-remote', f); }, []);
@@ -58,6 +63,11 @@ export function App({ warning }: { warning?: string }) {
     // the owner's remote view: watching screens only, the dashboard first
     const allowed = (viewer ? VIEWER.map((id) => ROUTES.find((r) => r.id === id)!) : ROUTES).filter((r) => roleAtLeast(s.user!.role, r.min));
     const cur = allowed.find((r) => r.id === route.split('/')[0]) || allowed[0];
+    const locked = (r: (typeof ROUTES)[number]) => !!r.lock && !roleAtLeast(s.user!.role, r.lock) && unlocked !== r.id;
+    const unlock = async (r: (typeof ROUTES)[number]) => {
+      const u = await approve(s, r.lock!, `«${r.label}» للمالك فقط — أدخل الرقم السري للمالك`);
+      if (u) { setUnlocked(r.id); location.hash = '#' + r.id; }
+    };
     const sync = s.repo.status();
     const chip = viewer ? null : s.repo.kind === 'cloud'
       ? (sync.error ? { t: sync.error, c: 'bad' } : sync.pending ? { t: `يرفع ${sync.pending}…`, c: 'warn' } : { t: sync.lastSync ? `متزامن ${fmtClock(sync.lastSync)}` : 'سحابي', c: 'good' })
@@ -75,15 +85,30 @@ export function App({ warning }: { warning?: string }) {
         {viewer && <div className="banner view">وضع المتابعة عن بُعد — يمكنك تعديل المنتجات والأسعار. البيع والجرد والاستلام من جهاز المحل.</div>}
         <main className="main">{
           cur.id === 'sell' ? <Sell /> : cur.id === 'sales' ? <SalesScreen /> : cur.id === 'shift' ? <ShiftScreen /> :
+          locked(cur) ? <LockedTab label={cur.label} onOpen={() => unlock(cur)} /> :
           cur.id === 'stock' ? <InventoryScreen /> : cur.id === 'production' ? <ProductionScreen /> : cur.id === 'monitor' ? <MonitorScreen /> : cur.id === 'attendance' ? <AttendanceScreen /> : cur.id === 'reports' ? <ReportsScreen /> : <SettingsScreen />
         }</main>
         <nav className="nav" aria-label="التنقل">
-          {allowed.map((r) => <a key={r.id} href={'#' + r.id} className={cur.id === r.id ? 'on' : ''} aria-current={cur.id === r.id ? 'page' : undefined}><span className="ni" aria-hidden><r.icon className="ic" /></span>{r.label}</a>)}
+          {allowed.map((r) => <a key={r.id} href={'#' + r.id} className={cur.id === r.id ? 'on' : ''} aria-current={cur.id === r.id ? 'page' : undefined}
+            onClick={(e) => { if (locked(r)) { e.preventDefault(); unlock(r); } }}>
+            <span className="ni" aria-hidden><r.icon className="ic" />{locked(r) && <Lock className="ni-lock" />}</span>{r.label}</a>)}
         </nav>
       </div>
     );
   }
   return <>{body}<UiHost /><PrintArea /></>;
+}
+
+/** A tab only the owner may open, reached without his PIN */
+function LockedTab({ label, onOpen }: { label: string; onOpen: () => void }) {
+  return (
+    <div className="page"><div className="empty locked-tab">
+      <Lock className="ic" aria-hidden />
+      <h2>«{label}» للمالك فقط</h2>
+      <p className="muted">يفتح بالرقم السري للمالك، ويُقفل عند الخروج منه.</p>
+      <button className="btn primary" onClick={onOpen}>إدخال الرقم السري للمالك</button>
+    </div></div>
+  );
 }
 
 /** Receipt printer status, always in sight. When it is not connected, one tap reconnects it. */

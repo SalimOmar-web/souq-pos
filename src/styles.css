@@ -548,3 +548,8 @@ dl.kv dt { color: var(--muted); font-weight: 600; font-size: 14px } dl.kv dd { m
 .remote-changes .rc-list li .pill { margin: 0 }
 @media (max-width: 600px) { .remote-changes .rc-list li { grid-template-columns: auto 1fr } .remote-changes .rc-list li > small { grid-column: 2 } }
 td .pill.warn { margin-inline-start: 6px }
+.nav .ni { position: relative }
+.nav .ni-lock { position: absolute; inset-inline-end: -8px; bottom: -4px; width: 14px; height: 14px; padding: 2px; border-radius: 99px; background: var(--surface); color: var(--muted); box-sizing: content-box }
+.locked-tab { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 48px 16px }
+.locked-tab > .ic { width: 40px; height: 40px; color: var(--muted) }
+.locked-tab h2 { margin: 4px 0 0 }

@@ -120,7 +120,7 @@ function Users() {
     <section className="card"><h2 className="sec">الموظفون والصلاحيات</h2>
       {s.data.users.map((u) => <div key={u.id} className="t-row"><span>{u.name} · {ROLE_LABEL[u.role]}{u.active ? '' : ' (موقوف)'}{u.badge ? <span className="muted num"> · بطاقة {u.badge}</span> : null}</span><span className="row gap">{u.badge && <button className="link" onClick={() => printBadge(s, u)}>طباعة البطاقة</button>}<button className="link" onClick={() => edit(u)}>تعديل</button></span></div>)}
       <button className="btn ghost" onClick={() => edit()}>+ موظف</button>
-      <p className="hint">حضور فقط: يسجل حضوره وانصرافه ولا يدخل الكاشير. الكاشير: بيع وورديات. المشرف: + اعتماد الخصم والاسترجاع والمخزون والحضور. المالك: + الإعدادات والتقارير الكاملة. لكل موظف بطاقة حضور تُطبع من هنا.</p>
+      <p className="hint">حضور فقط: يسجل حضوره وانصرافه ولا يدخل الكاشير. الكاشير: بيع وورديات. المشرف: + اعتماد الخصم والاسترجاع والحضور. المالك: + المخزون (يفتحه غيره برمز المالك) والإعدادات والتقارير الكاملة. لكل موظف بطاقة حضور تُطبع من هنا.</p>
     </section>
   );
 }

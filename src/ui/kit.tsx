@@ -183,7 +183,7 @@ export function approve(store: PosStore, min: Role, why: string): Promise<User |
 function ApproveDlg({ store, min, why, close }: { store: PosStore; min: Role; why: string; close: (u: User | null) => void }) {
   const [err, setErr] = useState('');
   return (
-    <Modal title="اعتماد مشرف" onClose={() => close(null)}>
+    <Modal title={min === 'owner' ? 'اعتماد المالك' : 'اعتماد مشرف'} onClose={() => close(null)}>
       <p className="lead center">{why}</p>
       <PinPad label={min === 'owner' ? 'الرقم السري للمالك' : 'الرقم السري للمشرف أو المالك'} onDone={async (pin) => {
         const u = await store.approver(pin, min);
