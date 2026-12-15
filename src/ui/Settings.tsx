@@ -9,6 +9,7 @@ import { printNode } from './Receipt';
 import { setSoundOn, soundOn } from './feedback';
 import { getTheme, setTheme, type ThemeChoice } from './theme';
 import { AttendanceSettingsCard, ROLE_LABEL, ShiftOverride, printBadge } from './Attendance';
+import { CloudCard } from './Cloud';
 
 export function SettingsScreen() {
   const s = useStore();
@@ -21,6 +22,15 @@ export function SettingsScreen() {
     if (f.vatRegistered && !validVatNo(f.vatNo)) return toast('الرقم الضريبي غير صحيح', true);
     attempt(() => s.saveSettings({ ...f, categories: cats.split(/[،,\n]/).map((x) => x.trim()).filter(Boolean) }), 'تم حفظ الإعدادات');
   };
+  // the owner's remote view changes nothing in the shop: only its own connection and look
+  if (s.repo.readOnly) return (
+    <div className="page narrow">
+      <h1>الإعدادات</h1>
+      <CloudCard />
+      <section className="card"><h2 className="sec">هذا الجهاز</h2><ThemePicker /></section>
+      <p className="hint center">{__BUILD__}</p>
+    </div>
+  );
   return (
     <div className="page narrow">
       <h1>الإعدادات</h1>
@@ -72,6 +82,8 @@ export function SettingsScreen() {
           }}>تغيير رمز الجهاز</button>
         </div>
       </section>
+
+      {TARGET === 'pwa' && <CloudCard />}
 
       <section className="card"><h2 className="sec">النسخ الاحتياطي</h2>
         <p className="muted">{s.repo.kind === 'local' ? 'البيانات محفوظة على هذا الجهاز فقط. خذ نسخة احتياطية يومياً وأرسلها لبريدك أو Google Drive.' : 'البيانات محفوظة في السحابة. يمكنك أيضاً تنزيل نسخة كاملة.'}</p>

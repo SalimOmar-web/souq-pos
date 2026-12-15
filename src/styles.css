@@ -522,3 +522,23 @@ dl.kv dt { color: var(--muted); font-weight: 600; font-size: 14px } dl.kv dd { m
   .rec-line .rec-cost { text-align: start }
   dl.kv { grid-template-columns: 1fr } dl.kv dd { margin-bottom: 6px }
 }
+
+/* ---------- remote monitoring ---------- */
+.banner.view { background: var(--primary-soft); color: var(--primary) }
+.chip-status .ic { width: 16px; height: 16px; vertical-align: -3px; margin-inline-end: 4px }
+.setup-cloud { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); width: 100% }
+.mon-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start }
+.mon-grid > div { display: flex; flex-direction: column; gap: 16px; min-width: 0 }
+.mon-grid .card { margin: 0 }
+@media (max-width: 900px) { .mon-grid { grid-template-columns: 1fr } }
+.mon-shift + .mon-shift { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px }
+.alerts { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 560px; overflow: auto }
+.alerts .al { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface2); font-size: 14px; line-height: 1.5; color: var(--ink) }
+.alerts .al .ic { flex: none; width: 18px; height: 18px; margin-top: 2px }
+.alerts .al.bad { background: var(--bad-soft) } .alerts .al.bad .ic { color: var(--bad) }
+.alerts .al.warn .ic { color: var(--warn) } .alerts .al.info .ic { color: var(--muted) }
+.alerts .al small { display: block; margin-top: 2px }
+.att-today { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px }
+.att-today li { display: flex; gap: 10px; align-items: center }
+.att-today li > div { flex: 1; display: flex; flex-direction: column; gap: 2px }
+.att-today .pill { align-self: flex-start }

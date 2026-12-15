@@ -1,0 +1,17 @@
+rules_version = '2';
+// Souq POS — paste into Firebase console → Firestore Database → Rules → Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Each account sees and changes only its own shop: stores/<its own uid>/...
+    match /stores/{uid}/{coll}/{docId} {
+      function isOwner() { return request.auth != null && request.auth.uid == uid; }
+      // sales, refunds, cash moves, stock moves, attendance and the removals log are kept per day:
+      // records can be added, never removed, so nothing can be erased from the cloud afterwards
+      function isDayRecord() { return coll in ['sales', 'refunds', 'cashMoves', 'movements', 'attendance', 'audit']; }
+      allow read: if isOwner();
+      allow create: if isOwner();
+      allow update: if isOwner() && (!isDayRecord() || request.resource.data.items.size() >= resource.data.items.size());
+      allow delete: if isOwner() && !isDayRecord();
+    }
+  }
+}

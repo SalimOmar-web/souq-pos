@@ -61,6 +61,12 @@ export interface Purchase {
   /** shipping, customs, printing plates, design…: spread over the lines by value and included in their unit cost and in `total` */
   extra?: number;
 }
+/** Items taken off an invoice before payment, or an invoice cancelled: kept for the owner's review. */
+export interface AuditEvent {
+  id: string; ts: number; bizDate: string; device: string; kind: 'remove' | 'reduce' | 'clear';
+  userId: string; userName: string; shiftId?: string; cart?: string;
+  lines: { pid: string; name: string; qty: number; value: number }[]; value: number; // value: halalas at list price
+}
 export interface ScanEvent { id: string; ts: number; device: string; userId: string; flow: 'sale' | 'count' | 'lookup'; code: string; pid?: string; cart?: string }
 export interface User {
   id: string; name: string; role: Role; pinHash: string; active: boolean;
@@ -126,12 +132,12 @@ export interface Batch {
 export interface DataSet {
   settings: Settings[]; users: User[]; products: Product[]; sales: Sale[]; refunds: Refund[];
   shifts: Shift[]; cashMoves: CashMove[]; movements: Movement[]; purchases: Purchase[]; scans: ScanEvent[];
-  attendance: Punch[]; photos: PunchPhoto[]; recipes: Recipe[]; batches: Batch[];
+  attendance: Punch[]; photos: PunchPhoto[]; recipes: Recipe[]; batches: Batch[]; audit: AuditEvent[];
 }
 export type Coll = keyof DataSet;
-export const COLLS: Coll[] = ['settings', 'users', 'products', 'sales', 'refunds', 'shifts', 'cashMoves', 'movements', 'purchases', 'scans', 'attendance', 'photos', 'recipes', 'batches'];
+export const COLLS: Coll[] = ['settings', 'users', 'products', 'sales', 'refunds', 'shifts', 'cashMoves', 'movements', 'purchases', 'scans', 'attendance', 'photos', 'recipes', 'batches', 'audit'];
 /** append-only, high-volume collections: stored in per-device, per-day buckets in the cloud edition */
-export const BUCKETED: Coll[] = ['sales', 'refunds', 'cashMoves', 'movements', 'scans', 'attendance'];
+export const BUCKETED: Coll[] = ['sales', 'refunds', 'cashMoves', 'movements', 'scans', 'attendance', 'audit'];
 
 export const defaultSettings = (): Settings => ({
   id: 'main', setupDone: false, demo: false, storeName: '', storeNameEn: '', vatNo: '', crNo: '', address: '', phone: '',

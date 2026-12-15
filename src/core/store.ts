@@ -2,7 +2,7 @@ import { allocate, computeTotals, lineAmount, roundHalfUp, refundShare, weighted
 import type { Repo } from './repo';
 import type {
   CashMove, Coll, DataSet, Movement, MoveType, PayMethod, Payment, Product, Purchase, Punch, PunchPhoto, Refund, RefundLine,
-  AgeBand, Batch, Recipe, Role, Sale, ScanEvent, Seg, Settings, Shift, User,
+  AgeBand, AuditEvent, Batch, Recipe, Role, Sale, ScanEvent, Seg, Settings, Shift, User,
 } from './types';
 import { lotNo } from './production';
 import { defaultAttendance, defaultSettings } from './types';
@@ -47,6 +47,7 @@ export class PosStore {
   }
 
   private async write(items: [Coll, { id: string }][]) {
+    if (this.repo.readOnly) throw new PosError('هذا الجهاز للمتابعة فقط — التعديل يتم من جهاز المحل');
     if (this.repo.snapshot) {
       // cloud: the adapter updates its cache synchronously, then uploads with retries (shown as pending)
       const p = this.repo.putMany(items);
@@ -73,6 +74,7 @@ export class PosStore {
   }
   /** Saves records that change nothing on screen (the scan log) without redrawing the till. */
   private writeQuiet(items: [Coll, { id: string }][]) {
+    if (this.repo.readOnly) return Promise.resolve();
     if (this.repo.snapshot) return this.repo.putMany(items);
     this.applyLocal(items);
     return this.repo.putMany(items);
@@ -89,6 +91,9 @@ export class PosStore {
   get saleProducts() { return this.data.products.filter((p) => p.active && !p.kind); }
 
   stockMap(): Map<string, number> {
+    // the owner's remote view holds recent records only: stock is the shop's own figure
+    const remote = this.repo.stockLevels?.();
+    if (remote) return remote;
     const d = this.data; const arrs = [d.movements, d.sales, d.refunds];
     let st = this.stockState;
     if (!st || st.arrs.some((a, i) => a !== arrs[i] || st!.n[i] > arrs[i].length)) st = this.stockState = { arrs, n: [0, 0, 0], map: new Map() };
@@ -652,6 +657,7 @@ export class PosStore {
   }
   /** Deletes attendance photos older than the retention period (default 60 days). */
   async purgePhotos() {
+    if (this.repo.readOnly) return 0;
     const days = this.settings.attendance.photoDays || 60;
     const cutoff = this.now() - days * 86400_000;
     if (this.repo.purgeOlder && this.repo.lazy?.includes('photos')) {
@@ -666,6 +672,36 @@ export class PosStore {
     if (!this.repo.snapshot) this.data.photos = this.data.photos.filter((p) => p.ts >= cutoff);
     this.bump();
     return old.length;
+  }
+
+  // ---------- removals log ----------
+  /**
+   * Records items taken off an invoice before payment (or a whole invoice cancelled) for the owner's review.
+   * Nothing is blocked: the cashier works as before, the owner sees who removed what, when and its value.
+   */
+  logCartChange(kind: AuditEvent['kind'], lines: { pid: string; qty: number }[], cart?: string) {
+    const u = this.user; if (!u) return;
+    const ls = lines.filter((l) => l.qty > 0).map((l) => {
+      const p = this.product(l.pid);
+      return { pid: l.pid, name: p?.name || '؟', qty: l.qty, value: p ? lineAmount(p.price, l.qty) : 0 };
+    });
+    if (!ls.length) return;
+    const ts = this.now();
+    const e: AuditEvent = {
+      id: uid(), ts, bizDate: riyadhDate(ts), device: this.device, kind, userId: u.id, userName: u.name,
+      shiftId: this.currentShift()?.id, cart, lines: ls, value: ls.reduce((a, l) => a + l.value, 0),
+    };
+    this.writeQuiet([['audit', e]]).catch(() => {});
+  }
+
+  /** A replacement tablet takes the shop's records from the cloud (only on a device not yet set up). */
+  async restoreFromCloud(data: DataSet) {
+    if (this.settings.setupDone) throw new PosError('هذا الجهاز مُعدّ مسبقاً');
+    if (!data.settings?.[0]) throw new PosError('لا توجد بيانات لهذا الحساب في السحابة');
+    const items: [Coll, { id: string }][] = [];
+    for (const c of Object.keys(data) as Coll[]) for (const r of (data[c] as { id: string }[]) || []) items.push([c, r]);
+    await this.write(items);
+    return items.length;
   }
 
   // ---------- backup ----------

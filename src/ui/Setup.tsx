@@ -5,6 +5,7 @@ import { validVatNo } from '../core/zatca';
 import { normDigits, uid } from '../core/util';
 import { seedDemo } from '../demo';
 import { Field, PinPad, attempt, toast, useStore } from './kit';
+import { SetupCloudButtons } from './Cloud';
 
 export function Setup() {
   const s = useStore();
@@ -31,6 +32,7 @@ export function Setup() {
       <p className="lead">نقطة بيع عربية للمحامص ومحلات المكسرات والبهارات والتجزئة: بيع بالوزن والباركود، فاتورة ضريبية مبسطة مع رمز QR، ورديات، مخزون وتقارير أرباح.</p>
       <button className="btn primary xl block" onClick={() => setStep('store')}>إعداد متجري</button>
       <button className="btn ghost block" disabled={busy} onClick={demo}>{busy ? 'جارٍ التجهيز…' : 'تجربة ببيانات تجريبية'}</button>
+      <SetupCloudButtons />
       <p className="hint">التجربة تُنشئ محمصة وهمية: المالك رمزه 1234، والكاشير رمزه 0000. كل فواتيرها موسومة «تدريب». يمكنك مسحها لاحقاً من الإعدادات وبدء متجرك الحقيقي بسجل فارغ.</p>
     </div>
   );
@@ -104,7 +106,7 @@ export function Login() {
           {err && <p className="err center">{err}</p>}
           {users.length > 1 && <button className="link" onClick={() => setUid(null)}>مستخدم آخر</button>}
         </>}
-      {s.settings.attendance.enabled && <button className="btn xl block attend-btn" onClick={() => openAttendance(s)}><Clock className="ic" aria-hidden />الحضور والانصراف</button>}
+      {s.settings.attendance.enabled && !s.repo.readOnly && <button className="btn xl block attend-btn" onClick={() => openAttendance(s)}><Clock className="ic" aria-hidden />الحضور والانصراف</button>}
     </div>
   );
 }

@@ -21,6 +21,12 @@ export interface Repo {
   get?(coll: Coll, id: string): Promise<any>;
   /** deletes records of a lazy collection older than `cutoff` (by their `ts`) */
   purgeOlder?(coll: Coll, cutoff: number): Promise<number>;
+  /** a copy kept for viewing from another place (the owner's phone): nothing can be changed from it */
+  readOnly?: boolean;
+  /** stock on hand as reported by the shop, when this copy holds only recent records */
+  stockLevels?(): Map<string, number> | undefined;
+  /** the shop's devices and when each was last heard from (owner's remote view) */
+  remoteDevices?(): { device: string; at: number; pending: number }[];
 }
 
 export const emptyData = (): DataSet => Object.fromEntries(COLLS.map((c) => [c, []])) as unknown as DataSet;

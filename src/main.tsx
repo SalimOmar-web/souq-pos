@@ -13,6 +13,7 @@ import { TARGET, getDevice, setDownloads } from './platform';
 import { App } from './ui/App';
 import { restorePrinter } from './devices/usbPrinter';
 import { applyTheme } from './ui/theme';
+import { cloudCfg, cloudReady, getBackend, saveCfg, startTillSync } from './cloud/runtime';
 
 applyTheme();
 import { StoreCtx } from './ui/kit';
@@ -39,7 +40,24 @@ async function boot() {
       repo = typeof indexedDB !== 'undefined' ? new IdbRepo('souq-pos-cloud-fallback') : new MemoryRepo();
     }
   } else {
-    try { repo = new IdbRepo(); } catch { repo = new MemoryRepo(); warning = 'المتصفح لا يسمح بالتخزين — البيانات لن تُحفظ.'; }
+    const cfg = cloudReady() ? cloudCfg() : null;
+    repo = undefined as unknown as Repo;
+    if (cfg?.mode === 'viewer') {
+      // the owner's phone: a live, read-only view of the shop from the cloud
+      try {
+        const b = await getBackend(true);
+        const u = await withTimeout(b.ready(), 8000, null);
+        if (u && u.uid === cfg.uid) { const { CloudViewRepo } = await import('./cloud/viewRepo'); repo = new CloudViewRepo(b, cfg.days || 35); }
+        else { saveCfg(null); warning = 'انتهت جلسة المتابعة — سجّل الدخول من جديد.'; }
+      } catch { warning = 'تعذّر الاتصال بالسحابة — تحقق من الإنترنت ثم أعد فتح التطبيق.'; }
+    }
+    if (!repo) {
+      try {
+        const idb = new IdbRepo(); repo = idb;
+        // the shop's tablet: every change is also queued for the cloud, in the same transaction
+        if (cfg?.mode === 'till') idb.syncOn = true;
+      } catch { repo = new MemoryRepo(); warning = 'المتصفح لا يسمح بالتخزين — البيانات لن تُحفظ.'; }
+    }
   }
   let store: PosStore;
   try { store = await new PosStore(repo, device).init(); }
@@ -47,6 +65,10 @@ async function boot() {
   window.addEventListener('beforeunload', (e) => { if (store.repo.status().pending) { e.preventDefault(); e.returnValue = ''; } });
   restorePrinter();
   root.render(<StoreCtx.Provider value={store}><App warning={warning} /></StoreCtx.Provider>);
+  // sending to the cloud starts after the till is on screen, and never holds it up
+  if (TARGET === 'pwa' && cloudReady() && cloudCfg()?.mode === 'till' && store.repo instanceof IdbRepo) {
+    setTimeout(() => startTillSync(store).catch((e) => console.warn('cloud sync', e)), 1500);
+  }
 }
 
 boot().catch((e) => { root.render(<div className="setup"><h1>تعذّر التشغيل</h1><p>{String(e?.message || e)}</p></div>); });

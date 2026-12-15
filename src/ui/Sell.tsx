@@ -125,6 +125,8 @@ export function Sell() {
   const count = cart.lines.length;
   const total = priced?.t.total || 0;
   const setLines = (lines: CartLine[]) => setCart((c) => ({ ...c, lines }));
+  // items taken off before payment are logged for the owner (nothing is blocked)
+  const removed = (l: CartLine, left = 0) => { if (l.qty > left) s.logCartChange(left ? 'reduce' : 'remove', [{ pid: l.pid, qty: l.qty - left }], cart.id); };
   const hold = () => {
     if (!count) return;
     const h = [...held, cart]; setHeld(h); saveHeld(h); setCart(newCart()); toast('تم تعليق الفاتورة');
@@ -143,7 +145,12 @@ export function Sell() {
     if (count) rest.push(cart);
     setHeld(rest); saveHeld(rest); setCart(pick);
   };
-  const clear = async () => { if (count && await confirmDlg('إلغاء الفاتورة الحالية؟ لن يتأثر المخزون.', 'إلغاء الفاتورة', true)) setCart(newCart()); };
+  const clear = async () => {
+    if (count && await confirmDlg('إلغاء الفاتورة الحالية؟ لن يتأثر المخزون.', 'إلغاء الفاتورة', true)) {
+      s.logCartChange('clear', cart.lines.map((l) => ({ pid: l.pid, qty: l.qty })), cart.id);
+      setCart(newCart());
+    }
+  };
 
   const pay = async () => {
     if (!priced || !count || paying.current) return;
@@ -233,7 +240,7 @@ export function Sell() {
             const res = priced?.t.lines[i];
             return (
               <li key={l.key} data-k={l.key} className={flash.key === l.key ? (flash.n % 2 ? 'flash-a' : 'flash-b') : undefined}>
-                <button className="line" onClick={async () => { const nl = await editLine(p, l); if (nl === null) setLines(cart.lines.filter((x) => x.key !== l.key)); else if (nl) setLines(cart.lines.map((x) => (x.key === l.key ? nl : x))); }}>
+                <button className="line" onClick={async () => { const nl = await editLine(p, l); if (nl === null) { removed(l); setLines(cart.lines.filter((x) => x.key !== l.key)); } else if (nl) { removed(l, nl.qty); setLines(cart.lines.map((x) => (x.key === l.key ? nl : x))); } }}>
                   <span className="l-name">{p.name}</span>
                   <span className="l-qty num">{fmtQty(l.qty, p.unit)} × {fmt(l.price ?? p.price)}</span>
                   <b className="l-total num">{fmt(res?.gross ?? 0)}</b>
@@ -241,7 +248,7 @@ export function Sell() {
                 </button>
                 {p.unit === 'pc' && <div className="stepper">
                   <button onClick={() => setLines(cart.lines.map((x) => (x.key === l.key ? { ...x, qty: x.qty + 1000 } : x)))} aria-label="زيادة"><Plus className="ic" aria-hidden /></button>
-                  <button onClick={() => setLines(l.qty <= 1000 ? cart.lines.filter((x) => x.key !== l.key) : cart.lines.map((x) => (x.key === l.key ? { ...x, qty: x.qty - 1000 } : x)))} aria-label="إنقاص"><Minus className="ic" aria-hidden /></button>
+                  <button onClick={() => { removed(l, l.qty <= 1000 ? 0 : l.qty - 1000); setLines(l.qty <= 1000 ? cart.lines.filter((x) => x.key !== l.key) : cart.lines.map((x) => (x.key === l.key ? { ...x, qty: x.qty - 1000 } : x))); }} aria-label="إنقاص"><Minus className="ic" aria-hidden /></button>
                 </div>}
               </li>
             );
