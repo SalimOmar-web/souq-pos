@@ -10,12 +10,12 @@ import { CloudSync } from './sync';
 
 /** The shop's Firebase project (these values identify the project; they are not secrets). */
 export const FIREBASE_CONFIG: FirebaseOptions = {
-  apiKey: '',
-  authDomain: '',
-  projectId: '',
-  storageBucket: '',
-  messagingSenderId: '',
-  appId: '',
+  apiKey: 'AIzaSyBW7RiSwD5yZXBHkDRluEyBQD1m28Wcrf8',
+  authDomain: 'soup-pos.firebaseapp.com',
+  projectId: 'soup-pos',
+  storageBucket: 'soup-pos.firebasestorage.app',
+  messagingSenderId: '383893128590',
+  appId: '1:383893128590:web:f7c72ff00c7c56eb8250df',
 };
 
 export interface CloudCfg { mode: 'till' | 'viewer'; uid: string; email: string; days?: number }

@@ -45,6 +45,10 @@ export function cloudError(e: any): string {
   if (code.includes('permission-denied')) return 'رفضت السحابة الطلب — تأكد من نشر قواعد الأمان';
   if (code.includes('operation-not-allowed')) return 'تسجيل الدخول بالبريد غير مفعّل في Firebase';
   if (code.includes('unauthorized-domain')) return 'عنوان التطبيق غير مضاف في Firebase (Authorized domains)';
+  if (code.includes('api-key') || /API key not valid/i.test(msg)) return 'مفتاح Firebase غير صحيح — أرسل صورة إعدادات التطبيق من جديد';
+  if (/database .*does not exist|not-found/i.test(code + ' ' + msg)) return 'قاعدة البيانات غير منشأة — Firebase: Firestore ← Create database';
+  if (code.includes('configuration-not-found')) return 'تسجيل الدخول غير مفعّل — Firebase: Authentication ← Get started'
+    ;
   return msg.slice(0, 160) || 'خطأ غير معروف';
 }
 export const isSizeError = (e: any) => /maximum allowed size|exceeds.*size|too large/i.test(String(e?.message || e));
